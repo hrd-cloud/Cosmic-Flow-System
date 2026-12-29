@@ -59,7 +59,7 @@
 
 <script>
 /* ===== KONFIGURASI KONEKSI GOOGLE APPS SCRIPT & GOOGLE SIGN-IN ===== */
-const DEFAULT_WEB_APP_URL = ''; // <-- Tempelkan Web App URL (/exec) Apps Script Anda di sini agar otomatis terhubung di semua browser
+const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzMNvV7Ay2ju3puQlsl8GnDPoihFCdBE_t5bDtvcqJ3QQOI2nv8uR0kv64gAFkwJeYn/exec';
 const DEFAULT_GOOGLE_CLIENT_ID = '671178600697-eghui29afhhli1m432guhsg3hm7qvdka.apps.googleusercontent.com';
 const API_CONFIG = {
   WEB_APP_URL: localStorage.getItem('semesta_api_url') || DEFAULT_WEB_APP_URL,
@@ -3056,6 +3056,21 @@ function renderModal() {
   return '';
 }
 
+function renderGoogleSignInButtons() {
+  if (!API_CONFIG.GOOGLE_CLIENT_ID || !window.google?.accounts?.id) return false;
+  google.accounts.id.initialize({
+    client_id: API_CONFIG.GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredentialResponse
+  });
+  const btnTarget = $('#g_id_signin_btn') || $('#g_gate_signin_btn');
+  if (btnTarget && !btnTarget.dataset.rendered) {
+    btnTarget.innerHTML = '';
+    google.accounts.id.renderButton(btnTarget, { theme: 'outline', size: 'large', width: 300 });
+    btnTarget.dataset.rendered = '1';
+  }
+  return true;
+}
+
 /* ===== MASTER RENDER ===== */
 function render() {
   applyTheme();
@@ -3101,19 +3116,22 @@ function render() {
   if (modalHtml) {
     mdEl.innerHTML = modalHtml;
     mdEl.hidden = false;
-    if (API_CONFIG.GOOGLE_CLIENT_ID && window.google?.accounts?.id) {
-      google.accounts.id.initialize({
-        client_id: API_CONFIG.GOOGLE_CLIENT_ID,
-        callback: handleGoogleCredentialResponse
-      });
-      const btnTarget = $('#g_id_signin_btn') || $('#g_gate_signin_btn');
-      if (btnTarget) google.accounts.id.renderButton(btnTarget, { theme: 'outline', size: 'large' });
+    if (!renderGoogleSignInButtons()) {
+      let tries = 0;
+      const gWait = setInterval(() => {
+        tries++;
+        if (renderGoogleSignInButtons() || tries > 30) clearInterval(gWait);
+      }, 200);
     }
   } else {
     mdEl.innerHTML = '';
     mdEl.hidden = true;
   }
 }
+
+window.addEventListener('load', () => {
+  renderGoogleSignInButtons();
+});
 
 document.addEventListener('click', () => {
   if (S.taskMenuOpen || S.projMenuOpen) {
