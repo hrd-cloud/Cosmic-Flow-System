@@ -33,14 +33,8 @@
 </head>
 <body class="bg-zinc-50 text-zinc-900 dark:bg-[#18191B] dark:text-zinc-100 transition-colors duration-200 antialiased">
 
-<!-- Top Preview Info Bar -->
-<div class="no-print bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white px-4 py-2 text-xs font-medium flex flex-wrap items-center justify-center gap-2 shadow-sm">
-  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white">COSMIC · FLOW SYSTEM</span>
-  <span id="conn-banner-text">Siap Terhubung ke Google Sheets & Apps Script WebApi</span>
-</div>
-
 <!-- App Shell -->
-<div class="flex min-h-[calc(100vh-34px)]">
+<div class="flex min-h-screen">
   <!-- Mobile Sidebar Overlay -->
   <button id="sb-ov" hidden onclick="S.sbOpen=false;render()" class="no-print fixed inset-0 bg-black/50 backdrop-blur-xs z-30 lg:hidden" aria-label="Tutup menu"></button>
 
@@ -355,18 +349,6 @@ const U = {
   usr_52b5a950: {
     n: 'HRD', e: 'hrd@semnet.id', d: 'HR', comp: 'Semesta', t: 'HRD',
     r: 'Owner', st: 'Active', perms: { manageAll: true, manageFinance: true }
-  },
-  usr_1ff6d217: {
-    n: 'Nurul Afifah', e: 'nurul.afiffahs@gmail.com', d: 'HR', comp: 'Semesta', t: 'HR Specialist',
-    r: 'Admin', st: 'Active', perms: { manageAll: true, manageFinance: false }
-  },
-  usr_6d28c475: {
-    n: 'Shintya Dewi Lupita Sari', e: 'shintya.dewilupita@gmail.com', d: 'HR', comp: 'Semesta', t: 'HR Specialist',
-    r: 'Admin', st: 'Active', perms: { manageAll: true, manageFinance: false }
-  },
-  usr_48ced314: {
-    n: 'Riky Abdullah Syukur Ryantoby', e: 'rikyriantoby@gmail.com', d: 'HR', comp: 'Semesta', t: 'HR Manager',
-    r: 'Admin', st: 'Active', perms: { manageAll: true, manageFinance: true }
   }
 };
 
@@ -391,198 +373,23 @@ const av = (id, size = 'w-6 h-6 text-[11px]') => {
     return `<img src="${esc(u.pic)}" alt="${esc(u.n)}" referrerpolicy="no-referrer" class="rounded-full object-cover ring-2 ring-white dark:ring-[#222427] shrink-0 ${size}" title="${esc(u.n)} · ${esc(u.t || u.d)}">`;
   }
   const colors = {
-    usr_52b5a950: 'bg-purple-600 text-white',
-    usr_1ff6d217: 'bg-violet-600 text-white',
-    usr_6d28c475: 'bg-fuchsia-600 text-white',
-    usr_48ced314: 'bg-indigo-600 text-white'
+    usr_52b5a950: 'bg-purple-600 text-white'
   };
-  const cls = colors[id] || 'bg-zinc-600 text-white';
+  const cls = colors[id] || 'bg-indigo-600 text-white';
   const initials = u.n.split(' ').slice(0, 2).map(x => x[0]).join('').toUpperCase();
   return `<span class="inline-flex items-center justify-center rounded-full font-bold ring-2 ring-white dark:ring-[#222427] shrink-0 ${size} ${cls}" title="${esc(u.n)} · ${esc(u.t || u.d)}">${initials}</span>`;
 };
 
-/* ===== REAL SEMESTA HR PROJECTS ===== */
-const P = [
-  {
-    id: 'prj_994ebf2d',
-    code: '#1',
-    name: 'HR – Umum',
-    company: 'Semesta',
-    clientName: '',
-    category: 'Operational',
-    desc: 'Koordinasi HR umum, kunjungan kantor, administrasi kontrak, dan kepatuhan BPJS.',
-    vis: 'members',
-    collab: true,
-    starred: true,
-    status: 'active',
-    labels: ['HR Core', 'Q1 2027'],
-    lead: 'usr_52b5a950',
-    members: ['usr_52b5a950', 'usr_1ff6d217', 'usr_6d28c475', 'usr_48ced314'],
-    taskLists: ['Koordinasi HR Umum', 'Kunjungan & Tamu', 'Administrasi & BPJS'],
-    collapsedLists: [],
-    createdAt: '2026-12-02',
-    lastActivity: 'Hari ini, 10:15',
-    settings: { timeEstimates: true, timeTracking: true, currency: 'IDR', budgeting: false }
-  },
-  {
-    id: 'prj_dev_01',
-    code: '#2',
-    name: 'HR – Development',
-    company: 'Semesta',
-    clientName: '',
-    category: 'People Development',
-    desc: 'Personal Development Program (PDP), kalibrasi appraisal, dan pelatihan karyawan Semesta Group.',
-    vis: 'company',
-    collab: true,
-    starred: false,
-    status: 'active',
-    labels: ['Development', 'PDP'],
-    lead: 'usr_48ced314',
-    members: ['usr_52b5a950', 'usr_1ff6d217', 'usr_6d28c475', 'usr_48ced314'],
-    taskLists: ['Appraisal & Kalibrasi', 'Training & Bootcamp'],
-    collapsedLists: [],
-    createdAt: '2026-12-10',
-    lastActivity: 'Kemarin, 16:30',
-    settings: { timeEstimates: true, timeTracking: true, currency: 'IDR', budgeting: false }
-  },
-  {
-    id: 'prj_ops_01',
-    code: '#3',
-    name: 'HR – Operation',
-    company: 'Semesta',
-    clientName: '',
-    category: 'Operational',
-    desc: 'Operasional absensi, WFA, Medical Check Up (MCU), dan kesejahteraan karyawan.',
-    vis: 'members',
-    collab: true,
-    starred: false,
-    status: 'active',
-    labels: ['Operations'],
-    lead: 'usr_6d28c475',
-    members: ['usr_52b5a950', 'usr_1ff6d217', 'usr_6d28c475', 'usr_48ced314'],
-    taskLists: ['Operasional Rutin', 'MCU & Fasilitas'],
-    collapsedLists: [],
-    createdAt: '2026-12-12',
-    lastActivity: '2 hari lalu',
-    settings: { timeEstimates: true, timeTracking: false, currency: 'IDR', budgeting: false }
-  },
-  {
-    id: 'prj_rec_01',
-    code: '#4',
-    name: 'HR – Recruitment',
-    company: 'Semesta',
-    clientName: '',
-    category: 'Onboarding',
-    desc: 'Rekrutmen kandidat baru, Semesta Launchpad Internship, dan onboarding batch baru.',
-    vis: 'members',
-    collab: true,
-    starred: false,
-    status: 'active',
-    labels: ['Hiring', 'Onboarding'],
-    lead: 'usr_1ff6d217',
-    members: ['usr_52b5a950', 'usr_1ff6d217', 'usr_6d28c475', 'usr_48ced314'],
-    taskLists: ['Seleksi & Interview', 'Onboarding Batch Baru'],
-    collapsedLists: [],
-    createdAt: '2026-12-15',
-    lastActivity: 'Hari ini, 09:00',
-    settings: { timeEstimates: true, timeTracking: false, currency: 'IDR', budgeting: false }
-  }
-];
+/* ===== PROJECTS (TERISI OTOMATIS DARI GOOGLE SHEETS / + NEW PROJECT) ===== */
+const P = [];
 
 const PROJECT_TEMPLATES = [
   { id: 'tpl_onb', name: 'Template Onboarding Karyawan Baru', desc: 'Checklist dokumen PKWT, email kantor, dan orientasi hari pertama.', lists: ['Administrasi Kontrak', 'Orientasi & Akses'] },
   { id: 'tpl_evt', name: 'Template Townhall & Gathering Semesta', desc: 'Perencanaan rundown, logistik konsumsi, dan dokumentasi acara.', lists: ['Persiapan Acara', 'Pelaksanaan & Evaluasi'] }
 ];
 
-/* ===== REAL TASKS ===== */
-const T = [
-  {
-    id: 'tsk_41e3a0fd', num: 1, p: 'prj_994ebf2d', list: 'Administrasi & BPJS',
-    title: 'Audit Kepatuhan Kontrak PKWT & SOP Karyawan Q1',
-    desc: '1. Verifikasi masa berakhir kontrak PKWT seluruh entitas.\n2. Siapkan dokumen perpanjangan dan arsip tanda tangan digital.\n3. Ajukan persetujuan akhir ke HR Manager.',
-    cat: 'Operational', label: 'IN PROGRESS', priority: 'High', hiddenClient: false, billable: false,
-    owner: 'usr_1ff6d217', as: ['usr_1ff6d217', 'usr_6d28c475'],
-    approver: 'usr_48ced314',
-    start: '2026-12-24', due: '2026-12-30',
-    status: 'In Progress', review: 'Pending Review',
-    est: 8, loggedHours: 4.5, expense: 0,
-    briefFiles: [
-      { n: 'SOP_Kontrak_Semesta_2026.pdf', u: 'https://docs.google.com/document/' }
-    ],
-    subs: [
-      { id: 'sub_1', title: 'Rekap tanggal habis kontrak per entitas', as: 'usr_1ff6d217', due: '2026-12-26', st: 'Done' },
-      { id: 'sub_2', title: 'Cek kelengkapan NPWP & BPJS peserta baru', as: 'usr_6d28c475', due: '2026-12-28', st: 'Done' }
-    ],
-    subm: [
-      {
-        no: 1, by: 'usr_1ff6d217', at: '28 Des 2026, 09:40',
-        note: 'Rekap seluruh kontrak Q1 dan verifikasi BPJS sudah lengkap terlampir. Mohon review & approval.',
-        files: [{ n: 'Audit_Kontrak_Q1_Final.xlsx', u: 'https://docs.google.com/spreadsheets/' }],
-        rv: []
-      }
-    ],
-    cm: [
-      { by: 'usr_1ff6d217', at: '27 Des 2026, 14:20', b: '@Riky Abdullah Syukur Ryantoby data kontrak dari seluruh unit sudah masuk, besok pagi kami submit hasil akhirnya ya.' }
-    ],
-    log: [
-      { at: '28 Des 2026, 09:40', by: 'usr_1ff6d217', x: 'Mengajukan Ask for Approval ke Riky Abdullah Syukur Ryantoby' },
-      { at: '24 Des 2026, 09:00', by: 'usr_1ff6d217', x: 'Task dibuat di HR – Umum' }
-    ],
-    fl: ['usr_52b5a950', 'usr_48ced314'],
-    parentTaskId: null, recurring: null, closed: '', nrev: 0
-  },
-  {
-    id: 'tsk_41e3a0fe', num: 2, p: 'prj_994ebf2d', list: 'Kunjungan & Tamu',
-    title: 'Koordinasi Kunjungan Tim Jakarta ke Kantor Yogyakarta',
-    desc: 'Atur jadwal penjemputan, ruang rapat Utama, serta konsumsi selama kunjungan tim Jakarta.',
-    cat: 'General HR', label: 'NEW', priority: 'Regular', hiddenClient: false, billable: false,
-    owner: 'usr_6d28c475', as: ['usr_6d28c475'],
-    approver: '',
-    start: '2026-12-29', due: '2027-01-04',
-    status: 'To Do', review: 'Not Submitted',
-    est: 4, loggedHours: 0, expense: 0,
-    briefFiles: [],
-    subs: [
-      { id: 'sub_3', title: 'Booking ruang rapat & konsumsi makan siang', as: 'usr_6d28c475', due: '2027-01-02', st: 'To Do' }
-    ],
-    subm: [], cm: [],
-    log: [{ at: '28 Des 2026, 08:30', by: 'usr_6d28c475', x: 'Task dibuat (Tanpa Approver — Close Mandiri)' }],
-    fl: ['usr_6d28c475'],
-    parentTaskId: null, recurring: null, closed: '', nrev: 0
-  },
-  {
-    id: 'tsk_dev_101', num: 3, p: 'prj_dev_01', list: 'Appraisal & Kalibrasi',
-    title: 'Kalibrasi Hasil Appraisal & Penyusunan PDP Kuartal 1',
-    desc: 'Kompilasi skor KPI seluruh staff dan susun matriks Personal Development Program.',
-    cat: 'Performance Review', label: 'IN PROGRESS', priority: 'High', hiddenClient: false, billable: false,
-    owner: 'usr_48ced314', as: ['usr_48ced314', 'usr_1ff6d217'],
-    approver: 'usr_52b5a950',
-    start: '2026-12-26', due: '2027-01-06',
-    status: 'In Progress', review: 'Not Submitted',
-    est: 10, loggedHours: 2, expense: 0,
-    briefFiles: [],
-    subs: [], subm: [], cm: [],
-    log: [{ at: '26 Des 2026, 10:00', by: 'usr_48ced314', x: 'Task dibuat di HR – Development' }],
-    fl: ['usr_52b5a950', 'usr_48ced314'],
-    parentTaskId: null, recurring: null, closed: '', nrev: 0
-  },
-  {
-    id: 'tsk_rec_101', num: 4, p: 'prj_rec_01', list: 'Onboarding Batch Baru',
-    title: 'Onboarding & Orientasi Karyawan Baru Januari 2027',
-    desc: 'Siapkan paket selamat datang, akun email perusahaan, dan sesi pengenalan budaya Semesta.',
-    cat: 'Onboarding', label: 'ASSIGNED', priority: 'Regular', hiddenClient: false, billable: false,
-    owner: 'usr_1ff6d217', as: ['usr_1ff6d217'],
-    approver: 'usr_48ced314',
-    start: '2026-12-28', due: '2027-01-05',
-    status: 'In Progress', review: 'Not Submitted',
-    est: 6, loggedHours: 1, expense: 0,
-    briefFiles: [],
-    subs: [], subm: [], cm: [],
-    log: [{ at: '28 Des 2026, 09:00', by: 'usr_1ff6d217', x: 'Task dibuat di HR – Recruitment' }],
-    fl: ['usr_1ff6d217'],
-    parentTaskId: null, recurring: null, closed: '', nrev: 0
-  }
-];
+/* ===== TASKS (TERISI OTOMATIS DARI GOOGLE SHEETS / + ADD NEW TASK) ===== */
+const T = [];
 
 /* ===== APP STATE ===== */
 let S = {
@@ -592,7 +399,7 @@ let S = {
   theme: 'auto',
   sbOpen: false,
   view: 'projects',
-  pid: 'prj_994ebf2d',
+  pid: '',
   pTab: 'tasks',
   projHeaderTab: 'Active',
   projSearch: '',
@@ -654,17 +461,11 @@ const NOTIF_TYPES = {
   due: { l: 'Pengingat Deadline', d: 'Task jatuh tempo besok atau terlambat', mode: 'Ringkasan 08.00' }
 };
 
-const N = [
-  { id: 'n_1', to: 'usr_48ced314', type: 'approval_req', tid: 'tsk_41e3a0fd', msg: 'Nurul Afifah mengajukan Ask for Approval untuk "Audit Kepatuhan Kontrak PKWT & SOP Karyawan Q1"', at: '28 Des 2026, 09:40', read: false },
-  { id: 'n_2', to: 'usr_52b5a950', type: 'mention', tid: 'tsk_41e3a0fd', msg: 'Nurul Afifah memperbarui progres Audit Kepatuhan Kontrak PKWT Q1', at: '27 Des 2026, 14:20', read: false }
-];
+const N = [];
 const NOTIF_PREFS = {};
 const EMAIL_OUTBOX = [];
 const DAILY_DIGEST = {};
-const TIME_LOGS = [
-  { id: 'tl_1', uid: 'usr_1ff6d217', tid: 'tsk_41e3a0fd', hours: 4.5, date: '2026-12-27', note: 'Kompilasi kontrak PKWT & cek BPJS seluruh entitas' },
-  { id: 'tl_2', uid: 'usr_48ced314', tid: 'tsk_dev_101', hours: 2.0, date: '2026-12-26', note: 'Draft matriks evaluasi PDP Kuartal 1' }
-];
+const TIME_LOGS = [];
 const TRASH = [];
 const CAP = {};
 const HOL = ['2027-01-01'];
