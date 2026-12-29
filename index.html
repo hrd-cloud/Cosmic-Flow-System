@@ -59,11 +59,72 @@
 
 <script>
 /* ===== KONFIGURASI KONEKSI GOOGLE APPS SCRIPT & GOOGLE SIGN-IN ===== */
+const DEFAULT_GOOGLE_CLIENT_ID = '671178600697-eghui29afhhli1m432guhsg3hm7qvdka.apps.googleusercontent.com';
 const API_CONFIG = {
   WEB_APP_URL: localStorage.getItem('semesta_api_url') || '',
-  GOOGLE_CLIENT_ID: localStorage.getItem('semesta_client_id') || '',
+  GOOGLE_CLIENT_ID: localStorage.getItem('semesta_client_id') || DEFAULT_GOOGLE_CLIENT_ID,
   ID_TOKEN: localStorage.getItem('semesta_id_token') || ''
 };
+
+function signOutSession() {
+  API_CONFIG.ID_TOKEN = '';
+  localStorage.removeItem('semesta_id_token');
+  S.apiConnected = false;
+  S.tid = null;
+  S.mid = null;
+  S.modal = null;
+  S.authGate = true;
+  render();
+}
+
+async function submitActivationToken(e) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const code = (fd.get('inviteCode') || '').trim().toUpperCase();
+  const emailInput = (fd.get('inviteEmail') || '').trim().toLowerCase();
+  if (!code) {
+    S.msg = 'Masukkan kode token aktivasi dari email undangan Anda.';
+    render();
+    return;
+  }
+  try {
+    if (API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) {
+      const signedEmail = (U[S.as]?.e || '').trim().toLowerCase();
+      if (emailInput && signedEmail && emailInput !== signedEmail) {
+        S.msg = 'Email tidak sesuai dengan akun Google yang sedang login (' + signedEmail + ').';
+        render();
+        return;
+      }
+      await callBackendApi('auth.verifyInvite', { inviteCode: code, email: signedEmail || emailInput });
+      if (U[S.as]) {
+        U[S.as].st = 'Active';
+        U[S.as].inviteCode = 'VERIFIED';
+      }
+      S.authGate = false;
+      S.msg = '';
+      await syncFromGoogleSheets();
+      return;
+    }
+    const matchedUid = Object.keys(U).find(uid =>
+      (U[uid].inviteCode && U[uid].inviteCode.toUpperCase() === code) &&
+      (!emailInput || U[uid].e.toLowerCase() === emailInput)
+    );
+    if (matchedUid) {
+      S.as = matchedUid;
+      U[matchedUid].st = 'Active';
+      U[matchedUid].inviteCode = 'VERIFIED';
+      S.authGate = false;
+      S.msg = '';
+      render();
+    } else {
+      S.msg = 'Token dan email tidak cocok atau silakan klik Sign in with Google terlebih dahulu.';
+      render();
+    }
+  } catch (err) {
+    S.msg = err.message;
+    render();
+  }
+}
 
 async function callBackendApi(action, payload = {}) {
   if (!API_CONFIG.WEB_APP_URL || !API_CONFIG.ID_TOKEN) return null;
@@ -134,6 +195,7 @@ async function syncFromGoogleSheets() {
           t: m.job_title || m.role_key || 'Staff',
           r: m.role_key || m.role || 'Member',
           st: m.account_status || 'Active',
+          inviteCode: m.invite_code || '',
           pic: m.avatar_url || '',
           perms: { manageAll: ['Owner', 'Admin'].includes(m.role_key), manageFinance: m.role_key === 'Owner' }
         };
@@ -373,14 +435,17 @@ const av = (id, size = 'w-6 h-6 text-[11px]') => {
     return `<img src="${esc(u.pic)}" alt="${esc(u.n)}" referrerpolicy="no-referrer" class="rounded-full object-cover ring-2 ring-white dark:ring-[#222427] shrink-0 ${size}" title="${esc(u.n)} · ${esc(u.t || u.d)}">`;
   }
   const colors = {
-    usr_52b5a950: 'bg-purple-600 text-white'
+    usr_52b5a950: 'bg-purple-600 text-white',
+    usr_1ff6d217: 'bg-violet-600 text-white',
+    usr_6d28c475: 'bg-fuchsia-600 text-white',
+    usr_48ced314: 'bg-indigo-600 text-white'
   };
-  const cls = colors[id] || 'bg-indigo-600 text-white';
+  const cls = colors[id] || 'bg-zinc-600 text-white';
   const initials = u.n.split(' ').slice(0, 2).map(x => x[0]).join('').toUpperCase();
   return `<span class="inline-flex items-center justify-center rounded-full font-bold ring-2 ring-white dark:ring-[#222427] shrink-0 ${size} ${cls}" title="${esc(u.n)} · ${esc(u.t || u.d)}">${initials}</span>`;
 };
 
-/* ===== PROJECTS (TERISI OTOMATIS DARI GOOGLE SHEETS / + NEW PROJECT) ===== */
+/* ===== REAL SEMESTA HR PROJECTS ===== */
 const P = [];
 
 const PROJECT_TEMPLATES = [
@@ -388,18 +453,20 @@ const PROJECT_TEMPLATES = [
   { id: 'tpl_evt', name: 'Template Townhall & Gathering Semesta', desc: 'Perencanaan rundown, logistik konsumsi, dan dokumentasi acara.', lists: ['Persiapan Acara', 'Pelaksanaan & Evaluasi'] }
 ];
 
-/* ===== TASKS (TERISI OTOMATIS DARI GOOGLE SHEETS / + ADD NEW TASK) ===== */
+/* ===== REAL TASKS ===== */
 const T = [];
 
 /* ===== APP STATE ===== */
+const URL_PARAMS = new URLSearchParams(window.location.search);
 let S = {
   as: 'usr_52b5a950',
   apiConnected: false,
   syncing: false,
+  authGate: Boolean(URL_PARAMS.get('invite') || URL_PARAMS.get('login')),
   theme: 'auto',
   sbOpen: false,
   view: 'projects',
-  pid: '',
+  pid: 'prj_994ebf2d',
   pTab: 'tasks',
   projHeaderTab: 'Active',
   projSearch: '',
@@ -1001,6 +1068,7 @@ function saveInvitedMembers(e) {
 
   cleanEmails.forEach((email, i) => {
     const uid = nid('usr_');
+    const code = 'CSM-' + Math.floor(1000 + Math.random() * 9000);
     U[uid] = {
       n: i === 0 ? fullName : `${fullName} (${i + 1})`,
       e: email,
@@ -1008,7 +1076,8 @@ function saveInvitedMembers(e) {
       comp,
       t: title,
       r: role,
-      st: 'Active',
+      st: 'Invited',
+      inviteCode: code,
       perms: { manageAll: permAll, manageFinance: permFin }
     };
     projIds.forEach(pid => {
@@ -1021,14 +1090,22 @@ function saveInvitedMembers(e) {
   S.inviteStep = 1;
   S.modal = null;
   render();
+  const baseAppUrl = window.location.origin + window.location.pathname;
   callBackendApi('people.invite', {
     emails: cleanEmails,
     full_name: fullName,
     company: comp,
     job_title: title,
     role_key: role,
-    project_ids: projIds
-  }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
+    project_ids: projIds,
+    app_url: baseAppUrl + '?invite=1'
+  }).then(res => {
+    const firstInv = res && res.invited && res.invited[0];
+    if (firstInv) {
+      S.msg = `Email undangan terkirim ke ${firstInv.email} (Token Aktivasi: ${firstInv.invite_code})`;
+    }
+    return syncFromGoogleSheets();
+  }).catch(err => { S.msg = err.message; render(); });
 }
 
 function saveMemberChanges(e, uid) {
@@ -1096,8 +1173,21 @@ function toggleCompanyStatus(cid) {
 
 function deleteCompanyPermanent(cid) {
   const idx = COMPANIES.findIndex(x => x.id === cid);
-  if (idx >= 0) COMPANIES.splice(idx, 1);
+  if (idx >= 0) {
+    COMPANIES.splice(idx, 1);
+    callBackendApi('companies.delete', { companyId: cid }).catch(() => {});
+  }
   render();
+}
+
+function deleteMemberPermanent(uid) {
+  if (!U[uid] || !isAdm() || uid === S.as) return;
+  delete U[uid];
+  P.forEach(p => { p.members = p.members.filter(x => x !== uid); });
+  S.mid = null;
+  S.msg = 'Akun anggota telah dihapus permanen.';
+  render();
+  callBackendApi('people.delete', { member_id: uid }).catch(err => { S.msg = err.message; render(); });
 }
 
 function addTimeRecord(e) {
@@ -1227,10 +1317,16 @@ function renderSidebar() {
     </div>
 
     <div class="p-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18191B]">
-      <label class="block text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-1.5">Lihat Sebagai (Sesi Aktif)</label>
-      <select onchange="S.as=this.value;closeDrawer();render()" class="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-2.5 py-2 font-bold">
-        ${act().map(u => `<option value="${u}" ${u === S.as ? 'selected' : ''}>${esc(U[u].n)} (${U[u].r})</option>`).join('')}
-      </select>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${av(S.as, 'w-8 h-8 text-xs')}
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-zinc-900 dark:text-white truncate">${esc(U[S.as]?.n)}</div>
+            <div class="text-[10px] text-zinc-500 truncate">${esc(U[S.as]?.r)} · ${esc(U[S.as]?.comp)}</div>
+          </div>
+        </div>
+        <button onclick="signOutSession()" class="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] hover:border-rose-500 hover:text-rose-500 text-[11px] font-bold shrink-0">Keluar</button>
+      </div>
     </div>
   `;
 }
@@ -1647,7 +1743,7 @@ function calendarView() {
 
 function peopleView() {
   const q = S.peopleSearch.toLowerCase();
-  const activeUsers = Object.keys(U).filter(u => U[u].st === 'Active' && (!q || (U[u].n + U[u].e + U[u].t).toLowerCase().includes(q)));
+  const activeUsers = Object.keys(U).filter(u => ['Active', 'Invited'].includes(U[u].st) && (!q || (U[u].n + U[u].e + U[u].t).toLowerCase().includes(q)));
   const archivedUsers = Object.keys(U).filter(u => U[u].st === 'Inactive' && (!q || (U[u].n + U[u].e + U[u].t).toLowerCase().includes(q)));
   const actComps = COMPANIES.filter(c => c.status === 'Active');
   const arcComps = COMPANIES.filter(c => c.status !== 'Active');
@@ -1657,7 +1753,7 @@ function peopleView() {
       <div class="flex items-center gap-1.5">
         ${['People', 'Companies', 'Archive'].map(tab => `
           <button onclick="S.peopleTab='${tab}';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold border ${S.peopleTab === tab ? 'bg-purple-600 text-white border-purple-600' : 'bg-white dark:bg-[#222427] border-zinc-200 dark:border-zinc-800 text-zinc-500'}">
-            ${tab === 'People' ? `👥 People (${activeUsers.length})` : tab === 'Archive' ? `📦 Archive (${archivedUsers.length})` : `🏢 Companies (${actComps.length})`}
+            ${tab === 'People' ? `👥 People (${activeUsers.length})` : tab === 'Archive' ? `📦 Archive (${archivedUsers.length + arcComps.length})` : `🏢 Companies (${actComps.length})`}
           </button>
         `).join('')}
       </div>
@@ -1682,44 +1778,67 @@ function peopleView() {
                 </div>
                 <p class="text-xs text-zinc-500 mt-1.5">${esc(c.desc)}</p>
               </div>
-              ${isAdm() && c.id !== 'c_semesta' ? `<button onclick="toggleCompanyStatus('${c.id}')" class="px-3 py-1.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs font-bold">Nonaktif</button>` : ''}
+              ${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
             </div>
           `).join('')}
         </div>
-
-        ${arcComps.length ? `
-          <div class="pt-4 border-t border-zinc-200 dark:border-zinc-800">
-            <h3 class="text-xs font-extrabold uppercase text-zinc-400 mb-3">Arsip Company Nonaktif (${arcComps.length})</h3>
-            <div class="space-y-2">
-              ${arcComps.map(c => `
-                <div class="p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#18191B] flex items-center justify-between text-xs">
-                  <span><b>${esc(c.name)}</b> — ${esc(c.desc)}</span>
-                  <div class="flex gap-2">
-                    <button onclick="toggleCompanyStatus('${c.id}')" class="px-3 py-1 rounded-md bg-emerald-600 text-white font-bold">Aktifkan Kembali</button>
-                    <button onclick="deleteCompanyPermanent('${c.id}')" class="px-3 py-1 rounded-md bg-rose-600/15 text-rose-500 font-bold">Hapus</button>
+      </div>
+    ` : S.peopleTab === 'Archive' ? `
+      <div class="space-y-5">
+        <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] divide-y divide-zinc-100 dark:divide-zinc-800">
+          ${archivedUsers.map(uid => {
+            const u = U[uid];
+            return `
+              <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+                <div class="flex items-center gap-3">
+                  ${av(uid, 'w-9 h-9 text-xs')}
+                  <div>
+                    <div class="font-extrabold text-sm">${esc(u.n)}</div>
+                    <div class="text-xs text-zinc-500">${esc(u.e)} · ${esc(u.t)}</div>
                   </div>
                 </div>
-              `).join('')}
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-semibold text-zinc-500">${esc(u.comp)} · ${esc(u.d)}</span>
+                  ${isAdm() ? `<button onclick="openMemberDrawer('${uid}', 'people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('') || ''}
+          ${arcComps.map(c => `
+            <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+              <div class="flex items-center gap-3">
+                <span class="w-9 h-9 rounded-lg bg-zinc-200 dark:bg-zinc-800 font-extrabold text-xs flex items-center justify-center">${esc(c.code)}</span>
+                <div>
+                  <div class="font-extrabold text-sm">${esc(c.name)} <span class="text-[10px] font-bold text-zinc-400">(Company)</span></div>
+                  <div class="text-xs text-zinc-500">${esc(c.desc)}</div>
+                </div>
+              </div>
+              ${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
             </div>
-          </div>
-        ` : ''}
+          `).join('')}
+          ${!archivedUsers.length && !arcComps.length ? '<p class="p-4 text-xs text-zinc-500">Belum ada People atau Company di Archive.</p>' : ''}
+        </div>
       </div>
     ` : `
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] divide-y divide-zinc-100 dark:divide-zinc-800">
-        ${(S.peopleTab === 'Archive' ? archivedUsers : activeUsers).map(uid => {
+        ${activeUsers.map(uid => {
           const u = U[uid];
           return `
-            <div onclick="openMemberDrawer('${uid}', 'people')" class="cursor-pointer flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-purple-50/40 dark:hover:bg-purple-950/20 transition-all">
+            <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-purple-50/40 dark:hover:bg-purple-950/20 transition-all">
               <div class="flex items-center gap-3">
                 ${av(uid, 'w-9 h-9 text-xs')}
                 <div>
-                  <div class="font-extrabold text-sm">${esc(u.n)}</div>
+                  <div class="flex items-center gap-2">
+                    <span class="font-extrabold text-sm">${esc(u.n)}</span>
+                    ${u.st === 'Invited' ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-500">Invited${u.inviteCode && u.inviteCode !== 'VERIFIED' ? ' · ' + esc(u.inviteCode) : ''}</span>` : ''}
+                  </div>
                   <div class="text-xs text-zinc-500">${esc(u.e)} · ${esc(u.t)}</div>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2.5">
                 <span class="text-xs font-semibold text-zinc-500">${esc(u.comp)} · ${esc(u.d)}</span>
                 <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20">${esc(u.r)}</span>
+                ${isAdm() ? `<button onclick="openMemberDrawer('${uid}', 'people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
               </div>
             </div>
           `;
@@ -1785,7 +1904,7 @@ function timeTrackingView() {
   `;
 }
 
-/* ===== REPORTS & KPI VIEW (VERSI 2 SHARP PANELS + RING CHART + OVERDUE RED) ===== */
+/* ===== REPORTS & KPI VIEW ===== */
 function reportsView() {
   const activeProjs = P.filter(p => p.status === 'active');
   const openTasks = T.filter(t => t.review !== 'Approved');
@@ -1808,7 +1927,6 @@ function reportsView() {
       </button>
     </div>
 
-    <!-- Summary Cards (Versi 2 Sharp Rectangular Panels) -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
         <div class="flex items-center justify-between text-xs text-zinc-500 font-semibold"><span>📁 Active Projects</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-500 font-bold">Aktif</span></div>
@@ -1828,7 +1946,6 @@ function reportsView() {
       </div>
     </div>
 
-    <!-- Projects Overview Ring Chart & Admin Unassigned Panel -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 mb-5">
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-5 flex items-center justify-between gap-6">
         <div>
@@ -1867,7 +1984,6 @@ function reportsView() {
       </div>
     </div>
 
-    <!-- Individual KPI & Approver Table -->
     <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] overflow-hidden">
       <div class="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
         <h2 class="font-bold text-sm">🏆 Laporan Capaian KPI & Tanggung Jawab Approver Per Anggota</h2>
@@ -1933,7 +2049,7 @@ function trashView() {
   `;
 }
 
-/* ===== DRAWERS (TASK DETAIL VERSI 2 SHARP PANELS, MEMBER SETTINGS / INDIVIDUAL REPORT, NOTIFICATIONS) ===== */
+/* ===== DRAWERS ===== */
 function renderTaskDrawer() {
   const t = find(S.tid);
   if (!t) return '';
@@ -1949,7 +2065,6 @@ function renderTaskDrawer() {
   return `
     <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40" aria-label="Tutup drawer"></button>
     <aside class="fixed top-0 right-0 bottom-0 w-full max-w-5xl bg-white dark:bg-[#1E2023] border-l border-zinc-200 dark:border-zinc-800 z-50 flex flex-col shadow-2xl">
-      <!-- Top Bar -->
       <div class="px-6 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2 text-xs font-bold">
           <span class="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300 border border-purple-500/20">TASK #${t.num}</span>
@@ -1967,13 +2082,10 @@ function renderTaskDrawer() {
         </div>
       </div>
 
-      <!-- Drawer Body (Versi 2 Structured Rectangular Cards) -->
       <div class="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-3">
-        <!-- Left Main Column (2/3) -->
         <div class="lg:col-span-2 p-5 space-y-4 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800">
           ${S.msg ? `<div class="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs font-bold">${esc(S.msg)}</div>` : ''}
 
-          <!-- Title & Quick Close Square Checkbox -->
           <div class="flex items-start gap-3 pb-2">
             <button onclick="quickCloseTask('${t.id}')" class="mt-1 w-5 h-5 rounded-sm border-2 flex items-center justify-center shrink-0 ${isClosed ? 'bg-emerald-600 border-emerald-600 text-white' : isOverdue ? 'border-rose-500' : 'border-zinc-400 hover:border-purple-500'}">${isClosed ? '✓' : ''}</button>
             <div class="flex-1 min-w-0">
@@ -1985,7 +2097,6 @@ function renderTaskDrawer() {
             </div>
           </div>
 
-          <!-- Description & Brief Attachments Card -->
           <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">📝 Deskripsi Pekerjaan & Lampiran Brief</span>
@@ -1996,7 +2107,6 @@ function renderTaskDrawer() {
               <button onclick="updateTaskField('${t.id}', 'desc', S.descDraft);S.editingDesc=false;render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Simpan Deskripsi</button>
             ` : `<p class="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-line">${esc(t.desc) || '<span class="text-zinc-400">Belum ada deskripsi pekerjaan.</span>'}</p>`}
 
-            <!-- Brief Attachments List -->
             <div class="pt-2.5 border-t border-zinc-200 dark:border-zinc-800">
               <div class="flex flex-wrap gap-2 mb-2">
                 ${t.briefFiles.map((f, idx) => `
@@ -2018,7 +2128,6 @@ function renderTaskDrawer() {
             </div>
           </div>
 
-          <!-- Subtasks Card -->
           <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
             <div class="flex items-center justify-between mb-3">
               <h3 class="text-xs font-extrabold uppercase tracking-wider text-zinc-400">☑️ Subtasks (${t.subs.filter(s => s.st === 'Done').length}/${t.subs.length})</h3>
@@ -2050,7 +2159,6 @@ function renderTaskDrawer() {
             ` : ''}
           </div>
 
-          <!-- Streamlined Submit & Approval Card -->
           <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -2115,7 +2223,6 @@ function renderTaskDrawer() {
             ` : ''}
           </div>
 
-          <!-- Comments & History Card -->
           <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
             <div class="flex items-center gap-4 border-b border-zinc-200 dark:border-zinc-800 mb-3 text-xs font-bold">
               <button onclick="S.drawerTab='comments';render()" class="pb-2 border-b-2 ${S.drawerTab === 'comments' ? 'border-purple-600 text-purple-600' : 'border-transparent text-zinc-500'}">💬 Comments (${t.cm.length})</button>
@@ -2161,7 +2268,6 @@ function renderTaskDrawer() {
           </div>
         </div>
 
-        <!-- Right Metadata Sidebar (1/3 — Versi 2 Modular Rectangular Cards) -->
         <div class="p-4 bg-zinc-50/70 dark:bg-[#18191B] space-y-3 text-xs">
           <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3">
             <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1.5">📌 Task List</label>
@@ -2292,7 +2398,6 @@ function renderMemberDrawer() {
     `;
   }
 
-  /* People & Companies Mode: Pure Account Access, Position, Email & Active/Inactive Controls */
   return `
     <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40"></button>
     <aside class="fixed top-0 right-0 bottom-0 w-full max-w-lg bg-white dark:bg-[#222427] border-l border-zinc-200 dark:border-zinc-800 z-50 p-6 overflow-y-auto shadow-2xl">
@@ -2350,11 +2455,14 @@ function renderMemberDrawer() {
         ${isAdm() ? `
           <div class="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 dark:border-zinc-800">
             <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Simpan Perubahan</button>
-            <button type="button" onclick="toggleMemberStatus('${S.mid}')" class="px-3.5 py-2 rounded-xl font-bold ${u.st === 'Active' ? 'bg-rose-600/15 text-rose-500 hover:bg-rose-600/25' : 'bg-emerald-600 text-white'}">
-              ${u.st === 'Active' ? 'Nonaktifkan & Pindah ke Archive' : '✓ Aktifkan Kembali Akun'}
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="toggleMemberStatus('${S.mid}')" class="px-3.5 py-2 rounded-xl font-bold ${['Active', 'Invited'].includes(u.st) ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25' : 'bg-emerald-600 text-white'}">
+                ${['Active', 'Invited'].includes(u.st) ? 'Nonaktifkan & Archive' : '✓ Aktifkan Kembali'}
+              </button>
+              ${S.mid !== S.as ? `<button type="button" onclick="deleteMemberPermanent('${S.mid}')" class="px-3.5 py-2 rounded-xl font-bold bg-rose-600/15 text-rose-500 hover:bg-rose-600/25">🗑️ Hapus</button>` : ''}
+            </div>
           </div>
-          <p class="text-[11px] text-zinc-400">Saat anggota atau client dinonaktifkan, akses ke Cosmic langsung dicabut dan akun pindah ke tab Archive tanpa menghapus riwayat task yang pernah dikerjakan.</p>
+          <p class="text-[11px] text-zinc-400">Saat anggota dinonaktifkan, akses dicabut dan akun pindah ke Archive. Gunakan tombol Hapus untuk menghapus akun permanen.</p>
         ` : ''}
       </form>
     </aside>
@@ -2454,7 +2562,48 @@ function notifSettingsView() {
   `;
 }
 
-/* ===== MODALS (CREATE TASK, CREATE PROJECT, INVITE 2-STEP, RECURRING, RESCHEDULE) ===== */
+/* ===== MODALS ===== */
+function renderAuthGateScreen() {
+  const isInvitedUser = U[S.as]?.st === 'Invited';
+  const showTokenBox = isInvitedUser || (!API_CONFIG.ID_TOKEN && Boolean(URL_PARAMS.get('invite')));
+  return `
+    <div class="fixed inset-0 z-50 bg-zinc-50 dark:bg-[#18191B] flex items-center justify-center p-4 overflow-y-auto">
+      <div class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-800 p-7 shadow-2xl space-y-5 text-xs">
+        <div class="flex items-center gap-3">
+          ${cosmicoLogoSvg('w-10 h-10')}
+          <div>
+            <div class="font-extrabold text-base tracking-wide text-zinc-900 dark:text-white">COSMIC</div>
+            <div class="text-[10px] font-bold tracking-widest uppercase text-purple-600 dark:text-purple-400">Flow System · Workspace Access</div>
+          </div>
+        </div>
+
+        ${S.msg ? `<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 font-bold">${esc(S.msg)}</div>` : ''}
+
+        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+          <div class="font-extrabold text-zinc-900 dark:text-white">${showTokenBox ? '1. Verifikasi Identitas dengan Akun Google' : 'Masuk dengan Akun Google Anda'}</div>
+          <p class="text-zinc-500">${showTokenBox ? 'Login menggunakan email Google yang diundang untuk mencocokkan identitas Anda.' : 'Akun yang sudah aktif dapat langsung masuk cukup dengan Sign in with Google.'}</p>
+          <div id="g_gate_signin_btn" class="pt-1"></div>
+          ${API_CONFIG.ID_TOKEN ? `<div class="text-emerald-500 font-bold pt-1">✓ Login Google terverifikasi: ${esc(U[S.as]?.e || '')}</div>` : ''}
+        </div>
+
+        ${showTokenBox ? `
+          <form onsubmit="submitActivationToken(event)" class="p-4 rounded-xl bg-purple-500/5 border border-purple-500/25 space-y-3">
+            <div class="font-extrabold text-zinc-900 dark:text-white">2. Aktivasi Token Login Pertama Kali</div>
+            <p class="text-zinc-500">Masukkan <b>Kode Token Unik</b> dari email undangan Anda. Setelah terverifikasi, login berikutnya cukup menggunakan Google saja.</p>
+            <input name="inviteEmail" type="email" value="${esc(API_CONFIG.ID_TOKEN ? (U[S.as]?.e || '') : '')}" ${API_CONFIG.ID_TOKEN ? 'readonly' : ''} placeholder="Email yang diundang (misal: nama@gmail.com)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
+            <input name="inviteCode" placeholder="Kode Token (Contoh: CSM-8492)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2.5 font-mono font-extrabold uppercase tracking-widest text-center">
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Verifikasi Token & Masuk →</button>
+          </form>
+        ` : ''}
+
+        ${API_CONFIG.ID_TOKEN && U[S.as]?.st === 'Active' ? `
+          <button type="button" onclick="S.authGate=false;render()" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Masuk ke Dashboard (${esc(U[S.as]?.n)}) →</button>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function renderModal() {
   if (S.rescheduleConfirm) {
     const rc = S.rescheduleConfirm;
@@ -2771,6 +2920,43 @@ function renderModal() {
     `;
   }
 
+  if (m.type === 'editCompany') {
+    const c = COMPANIES.find(x => x.id === m.cid);
+    if (!c) return '';
+    return `
+      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <form onsubmit="event.preventDefault();const fd=new FormData(this);const target=COMPANIES.find(x=>x.id==='${c.id}');if(target){target.name=(fd.get('name')||target.name).trim();target.desc=(fd.get('desc')||'').trim();}S.modal=null;render()" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
+            <h2 class="text-base font-extrabold">✎ Edit Company: ${esc(c.name)}</h2>
+            <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
+          </div>
+          <div>
+            <label class="block font-bold text-zinc-500 mb-1">Nama Company</label>
+            <input name="name" value="${esc(c.name)}" required class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
+          </div>
+          <div>
+            <label class="block font-bold text-zinc-500 mb-1">Deskripsi Unit Bisnis</label>
+            <input name="desc" value="${esc(c.desc)}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
+          </div>
+          <div class="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+            ${c.id !== 'c_semesta' ? `
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="toggleCompanyStatus('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl font-bold ${c.status === 'Active' ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25' : 'bg-emerald-600 text-white'}">
+                  ${c.status === 'Active' ? 'Nonaktifkan & Archive' : '✓ Aktifkan Kembali'}
+                </button>
+                <button type="button" onclick="deleteCompanyPermanent('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl font-bold bg-rose-600/15 text-rose-500 hover:bg-rose-600/25">🗑️ Hapus</button>
+              </div>
+            ` : '<span></span>'}
+            <div class="flex gap-2">
+              <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
+              <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
   if (m.type === 'addTime') {
     return `
       <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
@@ -2848,6 +3034,7 @@ function renderModal() {
 /* ===== MASTER RENDER ===== */
 function render() {
   applyTheme();
+  const mustShowGate = S.authGate || (API_CONFIG.ID_TOKEN && U[S.as]?.st === 'Invited');
   const sideEl = $('#side');
   sideEl.innerHTML = renderSidebar();
   sideEl.classList.toggle('-translate-x-full', !S.sbOpen);
@@ -2885,16 +3072,16 @@ function render() {
   }
 
   const mdEl = $('#md');
-  const modalHtml = renderModal();
+  const modalHtml = mustShowGate ? renderAuthGateScreen() : renderModal();
   if (modalHtml) {
     mdEl.innerHTML = modalHtml;
     mdEl.hidden = false;
-    if (S.modal?.type === 'apiConnect' && API_CONFIG.GOOGLE_CLIENT_ID && window.google?.accounts?.id) {
+    if (API_CONFIG.GOOGLE_CLIENT_ID && window.google?.accounts?.id) {
       google.accounts.id.initialize({
         client_id: API_CONFIG.GOOGLE_CLIENT_ID,
         callback: handleGoogleCredentialResponse
       });
-      const btnTarget = $('#g_id_signin_btn');
+      const btnTarget = $('#g_id_signin_btn') || $('#g_gate_signin_btn');
       if (btnTarget) google.accounts.id.renderButton(btnTarget, { theme: 'outline', size: 'large' });
     }
   } else {
