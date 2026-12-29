@@ -62,8 +62,8 @@
 const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzMNvV7Ay2ju3puQlsl8GnDPoihFCdBE_t5bDtvcqJ3QQOI2nv8uR0kv64gAFkwJeYn/exec';
 const DEFAULT_GOOGLE_CLIENT_ID = '671178600697-eghui29afhhli1m432guhsg3hm7qvdka.apps.googleusercontent.com';
 const API_CONFIG = {
-  WEB_APP_URL: localStorage.getItem('semesta_api_url') || DEFAULT_WEB_APP_URL,
-  GOOGLE_CLIENT_ID: localStorage.getItem('semesta_client_id') || DEFAULT_GOOGLE_CLIENT_ID,
+  WEB_APP_URL: (localStorage.getItem('semesta_api_url') || DEFAULT_WEB_APP_URL).trim(),
+  GOOGLE_CLIENT_ID: (localStorage.getItem('semesta_client_id') || DEFAULT_GOOGLE_CLIENT_ID).trim(),
   ID_TOKEN: localStorage.getItem('semesta_id_token') || ''
 };
 
@@ -1111,13 +1111,14 @@ function saveInvitedMembers(e) {
     });
   });
 
+  const invitedEmailsSnapshot = [...cleanEmails];
   S.inviteEmails = [''];
   S.inviteStep = 1;
   S.modal = null;
   render();
   const baseAppUrl = window.location.origin + window.location.pathname;
   callBackendApi('people.invite', {
-    emails: cleanEmails,
+    emails: invitedEmailsSnapshot,
     full_name: fullName,
     company: comp,
     job_title: title,
@@ -1127,7 +1128,7 @@ function saveInvitedMembers(e) {
   }).then(res => {
     const firstInv = res && res.invited && res.invited[0];
     if (firstInv) {
-      S.msg = `Email undangan terkirim ke ${firstInv.email} (Token Aktivasi: ${firstInv.invite_code})`;
+      S.msg = `Undangan terkirim ke ${firstInv.email} (Token Aktivasi: ${firstInv.invite_code})`;
     }
     return syncFromGoogleSheets();
   }).catch(err => { S.msg = err.message; render(); });
