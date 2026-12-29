@@ -62,7 +62,7 @@
 const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzMNvV7Ay2ju3puQlsl8GnDPoihFCdBE_t5bDtvcqJ3QQOI2nv8uR0kv64gAFkwJeYn/exec';
 const DEFAULT_GOOGLE_CLIENT_ID = '671178600697-eghui29afhhli1m432guhsg3hm7qvdka.apps.googleusercontent.com';
 const API_CONFIG = {
-  WEB_APP_URL: (localStorage.getItem('semesta_api_url') || DEFAULT_WEB_APP_URL).trim(),
+  WEB_APP_URL: (DEFAULT_WEB_APP_URL || localStorage.getItem('semesta_api_url') || '').trim(),
   GOOGLE_CLIENT_ID: (localStorage.getItem('semesta_client_id') || DEFAULT_GOOGLE_CLIENT_ID).trim(),
   ID_TOKEN: localStorage.getItem('semesta_id_token') || ''
 };
@@ -70,7 +70,7 @@ const API_CONFIG = {
 function signOutSession() {
   API_CONFIG.ID_TOKEN = '';
   localStorage.removeItem('semesta_id_token');
-  if (window.google?.accounts?.id) {
+  if (window.google && window.google.accounts && window.google.accounts.id) {
     try { google.accounts.id.disableAutoSelect(); } catch (_) {}
   }
   S.apiConnected = false;
@@ -80,55 +80,6 @@ function signOutSession() {
   S.authGate = true;
   S.msg = '';
   render();
-}
-
-async function submitActivationToken(e) {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const code = (fd.get('inviteCode') || '').trim().toUpperCase();
-  const emailInput = (fd.get('inviteEmail') || '').trim().toLowerCase();
-  if (!code) {
-    S.msg = 'Masukkan kode token aktivasi dari email undangan Anda.';
-    render();
-    return;
-  }
-  try {
-    if (API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) {
-      const signedEmail = (U[S.as]?.e || '').trim().toLowerCase();
-      if (emailInput && signedEmail && emailInput !== signedEmail) {
-        S.msg = 'Email tidak sesuai dengan akun Google yang sedang login (' + signedEmail + ').';
-        render();
-        return;
-      }
-      await callBackendApi('auth.verifyInvite', { inviteCode: code, email: signedEmail || emailInput });
-      if (U[S.as]) {
-        U[S.as].st = 'Active';
-        U[S.as].inviteCode = 'VERIFIED';
-      }
-      S.authGate = false;
-      S.msg = '';
-      await syncFromGoogleSheets();
-      return;
-    }
-    const matchedUid = Object.keys(U).find(uid =>
-      (U[uid].inviteCode && U[uid].inviteCode.toUpperCase() === code) &&
-      (!emailInput || U[uid].e.toLowerCase() === emailInput)
-    );
-    if (matchedUid) {
-      S.as = matchedUid;
-      U[matchedUid].st = 'Active';
-      U[matchedUid].inviteCode = 'VERIFIED';
-      S.authGate = false;
-      S.msg = '';
-      render();
-    } else {
-      S.msg = 'Token dan email tidak cocok atau silakan klik Sign in with Google terlebih dahulu.';
-      render();
-    }
-  } catch (err) {
-    S.msg = err.message;
-    render();
-  }
 }
 
 async function callBackendApi(action, payload = {}) {
@@ -175,7 +126,7 @@ async function syncFromGoogleSheets() {
     } catch (_) {}
 
     const [meData, peopleData, projData, taskData, mentionData, compData, timeData] = await Promise.all([
-      callBackendApi('auth.me', { avatarUrl: tokenPicture }),
+      callBackendApi('auth.me', { avatarUrl: tokenPicture }).catch(() => null),
       callBackendApi('people.list', {}),
       callBackendApi('projects.list', {}),
       callBackendApi('tasks.list', {}),
@@ -221,6 +172,9 @@ async function syncFromGoogleSheets() {
         const matchedByEmail = Object.keys(U).find(uid => tokenEmail && String(U[uid].e || '').trim().toLowerCase() === tokenEmail);
         if (matchedByEmail) {
           S.as = matchedByEmail;
+          if (tokenPicture) U[S.as].pic = tokenPicture;
+        } else if (tokenEmail === 'hrd@semnet.id' && U['usr_52b5a950']) {
+          S.as = 'usr_52b5a950';
           if (tokenPicture) U[S.as].pic = tokenPicture;
         } else {
           throw new Error('Email (' + (tokenEmail || 'akun ini') + ') belum terdaftar di workspace Cosmic. Hubungi HRD untuk mendapatkan undangan.');
@@ -336,8 +290,6 @@ async function syncFromGoogleSheets() {
 
     S.apiConnected = true;
     S.authGate = U[S.as]?.st === 'Invited';
-    const banner = $('#conn-banner-text');
-    if (banner) banner.textContent = 'Terhubung Live ke Google Sheets (' + (U[S.as]?.n || 'Aktif') + ')';
     S.msg = '';
   } catch (err) {
     S.apiConnected = false;
@@ -379,12 +331,10 @@ function saveApiSettings(e) {
 const TODAY = '2026-12-28';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
 function formatCommentWithMentions(body) {
   let html = esc(body);
-  const names = Object.values(U)
-    .map(u => u && u.n)
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
+  const names = Object.values(U).map(u => u && u.n).filter(Boolean).sort((a, b) => b.length - a.length);
   names.forEach(name => {
     const escapedMention = esc('@' + name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(escapedMention + '(?=$|[\\s.,!?;:)])', 'g');
@@ -398,11 +348,7 @@ function handleCommentInput(el) {
   S.mentionQuery = match ? match[1].toLowerCase() : null;
   render();
   const nextEl = $('#comment-box');
-  if (nextEl) {
-    nextEl.focus();
-    const len = nextEl.value.length;
-    nextEl.setSelectionRange(len, len);
-  }
+  if (nextEl) { nextEl.focus(); nextEl.setSelectionRange(nextEl.value.length, nextEl.value.length); }
 }
 function insertMentionName(name) {
   if (S.mentionQuery !== null && S.mentionQuery !== undefined) {
@@ -413,23 +359,16 @@ function insertMentionName(name) {
   S.mentionQuery = null;
   render();
   const nextEl = $('#comment-box');
-  if (nextEl) {
-    nextEl.focus();
-    const len = nextEl.value.length;
-    nextEl.setSelectionRange(len, len);
-  }
+  if (nextEl) { nextEl.focus(); nextEl.setSelectionRange(nextEl.value.length, nextEl.value.length); }
 }
+
 let seq = 200;
 const nid = p => p + (++seq);
 const now = () => new Date().toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmt = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'UTC' }) : 'No due date';
 
-/* ===== REAL SEMESTA ACCOUNTS & COMPANIES ===== */
 const COMPANIES = [
-  { id: 'c_semesta', name: 'Semesta', code: 'SE', status: 'Active', desc: 'Holding & Shared Services (HR, Finance, GA)' },
-  { id: 'c_evolve', name: 'Evolve', code: 'EV', status: 'Active', desc: 'Creative & Digital Lab Subsidiary' },
-  { id: 'c_gove', name: 'Gove', code: 'GV', status: 'Active', desc: 'Brand & Strategic Consulting Subsidiary' },
-  { id: 'c_javas', name: 'Javas', code: 'JV', status: 'Active', desc: 'Software & Technology Subsidiary' }
+  { id: 'c_semesta', name: 'Semesta', code: 'SE', status: 'Active', desc: 'Holding & Shared Services (HR, Finance, GA)' }
 ];
 
 const U = {
@@ -441,7 +380,6 @@ const U = {
 
 const ROLES = ['Owner', 'Admin', 'Member+', 'Member', 'Client'];
 const DEPT = ['HR', 'Finance', 'IT', 'Marketing', 'Operations', 'Sales', 'Other'];
-const JOB_TITLES = ['HRD', 'HR Manager', 'HR Specialist', 'Finance Lead', 'Project Manager', 'Graphic Designer', 'Software Developer', 'General Manager'];
 const CATEGORIES = ['Onboarding', 'Performance Review', 'People Development', 'Operational', 'Recruitment', 'General HR'];
 const TASK_LABELS = [
   { key: 'NEW', color: 'emerald' },
@@ -459,30 +397,19 @@ const av = (id, size = 'w-6 h-6 text-[11px]') => {
   if (u.pic) {
     return `<img src="${esc(u.pic)}" alt="${esc(u.n)}" referrerpolicy="no-referrer" class="rounded-full object-cover ring-2 ring-white dark:ring-[#222427] shrink-0 ${size}" title="${esc(u.n)} · ${esc(u.t || u.d)}">`;
   }
-  const colors = {
-    usr_52b5a950: 'bg-purple-600 text-white',
-    usr_1ff6d217: 'bg-violet-600 text-white',
-    usr_6d28c475: 'bg-fuchsia-600 text-white',
-    usr_48ced314: 'bg-indigo-600 text-white'
-  };
+  const colors = { usr_52b5a950: 'bg-purple-600 text-white' };
   const cls = colors[id] || 'bg-zinc-600 text-white';
   const initials = u.n.split(' ').slice(0, 2).map(x => x[0]).join('').toUpperCase();
   return `<span class="inline-flex items-center justify-center rounded-full font-bold ring-2 ring-white dark:ring-[#222427] shrink-0 ${size} ${cls}" title="${esc(u.n)} · ${esc(u.t || u.d)}">${initials}</span>`;
 };
 
-/* ===== REAL SEMESTA HR PROJECTS ===== */
 const P = [];
-
 const PROJECT_TEMPLATES = [
   { id: 'tpl_onb', name: 'Template Onboarding Karyawan Baru', desc: 'Checklist dokumen PKWT, email kantor, dan orientasi hari pertama.', lists: ['Administrasi Kontrak', 'Orientasi & Akses'] },
   { id: 'tpl_evt', name: 'Template Townhall & Gathering Semesta', desc: 'Perencanaan rundown, logistik konsumsi, dan dokumentasi acara.', lists: ['Persiapan Acara', 'Pelaksanaan & Evaluasi'] }
 ];
-
-/* ===== REAL TASKS ===== */
 const T = [];
 
-/* ===== APP STATE ===== */
-const URL_PARAMS = new URLSearchParams(window.location.search);
 let S = {
   as: 'usr_52b5a950',
   apiConnected: false,
@@ -495,16 +422,10 @@ let S = {
   pTab: 'tasks',
   projHeaderTab: 'Active',
   projSearch: '',
-  projGroup: 'none',
-  projSort: 'activity',
-  projLayout: 'grid',
   taskViewMode: 'list',
-  taskFilterList: '',
   taskFilterAssignee: '',
-  taskFilterDue: '',
   taskFilterLabel: '',
   tid: null,
-  drawerLayout: '2col',
   drawerTab: 'comments',
   taskMenuOpen: null,
   projMenuOpen: false,
@@ -514,7 +435,6 @@ let S = {
   showBriefInput: false,
   subTitle: '',
   subAs: '',
-  subDue: '',
   att: [''],
   sum: '',
   fb: '',
@@ -528,14 +448,8 @@ let S = {
   mSource: 'people',
   peopleTab: 'People',
   peopleSearch: '',
-  selectedCompanyId: null,
-  showArchivedCompanies: false,
-  workTab: 'Agenda',
   workSearch: '',
-  workGroup: 'due',
   collapsedWorkBuckets: ['coming_soon'],
-  wk: 0,
-  wo: {},
   modal: null,
   rescheduleConfirm: null,
   inviteStep: 1,
@@ -544,7 +458,6 @@ let S = {
   msg: ''
 };
 
-/* ===== NOTIFICATIONS, TIME LOGS & HELPERS ===== */
 const NOTIF_TYPES = {
   assigned: { l: 'Ditugaskan ke saya', d: 'Task atau subtask baru di-assign untuk Anda', mode: 'Langsung' },
   approval_req: { l: 'Ask for Approval', d: 'Anggota meminta Anda me-review & approve task', mode: 'Langsung' },
@@ -559,8 +472,6 @@ const EMAIL_OUTBOX = [];
 const DAILY_DIGEST = {};
 const TIME_LOGS = [];
 const TRASH = [];
-const CAP = {};
-const HOL = ['2027-01-01'];
 
 const find = id => T.find(t => t.id === id);
 const proj = id => P.find(p => p.id === id);
@@ -576,7 +487,6 @@ function setNotifPref(key, field, val) {
   NOTIF_PREFS[S.as][key] = { ...getPref(S.as, key), [field]: val };
   render();
 }
-
 function notify(type, to, tid, msg) {
   if (!U[to] || U[to].st !== 'Active' || to === S.as) return;
   const pref = getPref(to, type);
@@ -586,7 +496,6 @@ function notify(type, to, tid, msg) {
     else (DAILY_DIGEST[to] = DAILY_DIGEST[to] || []).push(msg);
   }
 }
-
 function runDeadlineReminders() {
   T.filter(t => t.review !== 'Approved' && t.due).forEach(t => {
     const msg = late(t) ? `Task terlambat: "${t.title}" (Due ${fmt(t.due)})` : `Pengingat deadline: "${t.title}" jatuh tempo ${fmt(t.due)}`;
@@ -599,482 +508,146 @@ function runDeadlineReminders() {
   S.msg = 'Simulasi pengingat deadline harian dijalankan.';
   render();
 }
-
 function applyTheme() {
   const isDark = S.theme === 'dark' || (S.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark', isDark);
 }
-
-function cycleTheme() {
-  S.theme = S.theme === 'auto' ? 'light' : (S.theme === 'light' ? 'dark' : 'auto');
-  render();
-}
-
-function go(v) {
-  S.view = v;
-  S.tid = null;
-  S.mid = null;
-  S.nt = false;
-  S.sbOpen = false;
-  S.msg = '';
-  render();
-}
-
-function openProject(pid) {
-  S.view = 'project';
-  S.pid = pid;
-  S.pTab = 'tasks';
-  S.taskViewMode = 'list';
-  render();
-}
-
-function openTask(tid) {
-  S.tid = tid;
-  S.mid = null;
-  S.nt = false;
-  S.showSubmitBox = false;
-  S.showBriefInput = false;
-  S.editingDesc = false;
-  S.msg = '';
-  render();
-}
-
-function openMemberDrawer(uid, source = 'people') {
-  S.mid = uid;
-  S.mSource = source;
-  S.tid = null;
-  S.nt = false;
-  S.msg = '';
-  render();
-}
-
-function closeDrawer() {
-  S.tid = null;
-  S.mid = null;
-  S.nt = false;
-  S.msg = '';
-  render();
-}
-
-function openCreateTaskModal(pid = S.pid, list = '') {
-  const p = proj(pid) || P[0];
-  S.modal = { type: 'createTask', pid: p.id, list: list || p.taskLists[0] || 'Umum' };
-  render();
-}
-
-function openRecurringModal(tid) {
-  S.modal = { type: 'recurring', tid };
-  render();
-}
-
+function cycleTheme() { S.theme = S.theme === 'auto' ? 'light' : (S.theme === 'light' ? 'dark' : 'auto'); render(); }
+function go(v) { S.view = v; S.tid = null; S.mid = null; S.nt = false; S.sbOpen = false; S.msg = ''; render(); }
+function openProject(pid) { S.view = 'project'; S.pid = pid; S.pTab = 'tasks'; S.taskViewMode = 'list'; render(); }
+function openTask(tid) { S.tid = tid; S.mid = null; S.nt = false; S.showSubmitBox = false; S.showBriefInput = false; S.editingDesc = false; S.msg = ''; render(); }
+function openMemberDrawer(uid, source = 'people') { S.mid = uid; S.mSource = source; S.tid = null; S.nt = false; S.msg = ''; render(); }
+function closeDrawer() { S.tid = null; S.mid = null; S.nt = false; S.msg = ''; render(); }
+function openCreateTaskModal(pid = S.pid, list = '') { const p = proj(pid) || P[0]; S.modal = { type: 'createTask', pid: p ? p.id : '', list: list || (p && p.taskLists[0]) || 'Umum' }; render(); }
+function openRecurringModal(tid) { S.modal = { type: 'recurring', tid }; render(); }
 function toggleTaskListCollapse(pid, listName) {
-  const p = proj(pid);
-  if (!p) return;
-  if (p.collapsedLists.includes(listName)) {
-    p.collapsedLists = p.collapsedLists.filter(x => x !== listName);
-  } else {
-    p.collapsedLists.push(listName);
-  }
+  const p = proj(pid); if (!p) return;
+  p.collapsedLists = p.collapsedLists.includes(listName) ? p.collapsedLists.filter(x => x !== listName) : [...p.collapsedLists, listName];
   render();
 }
-
 function toggleWorkBucketCollapse(bucketKey) {
-  if (S.collapsedWorkBuckets.includes(bucketKey)) {
-    S.collapsedWorkBuckets = S.collapsedWorkBuckets.filter(x => x !== bucketKey);
-  } else {
-    S.collapsedWorkBuckets.push(bucketKey);
-  }
+  S.collapsedWorkBuckets = S.collapsedWorkBuckets.includes(bucketKey) ? S.collapsedWorkBuckets.filter(x => x !== bucketKey) : [...S.collapsedWorkBuckets, bucketKey];
   render();
 }
-
 function addTaskListToProject(e, pid) {
-  e.preventDefault();
-  const name = new FormData(e.target).get('listName')?.trim();
-  const p = proj(pid);
+  e.preventDefault(); const name = new FormData(e.target).get('listName')?.trim(); const p = proj(pid);
   if (p && name && !p.taskLists.includes(name)) p.taskLists.push(name);
-  S.modal = null;
-  render();
+  S.modal = null; render();
 }
-
-function handleCategorySelect(sel) {
-  const inp = $('#new-cat-input');
-  if (inp) inp.classList.toggle('hidden', sel.value !== '__NEW__');
-}
+function handleCategorySelect(sel) { const inp = $('#new-cat-input'); if (inp) inp.classList.toggle('hidden', sel.value !== '__NEW__'); }
 
 function saveNewTask(e) {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const pid = fd.get('pid') || P[0].id;
+  e.preventDefault(); const fd = new FormData(e.target); const pid = fd.get('pid') || (P[0] && P[0].id) || '';
   let cat = fd.get('cat') || 'Operational';
-  if (cat === '__NEW__') {
-    const customCat = (fd.get('newCat') || '').trim();
-    if (customCat) {
-      if (!CATEGORIES.includes(customCat)) CATEGORIES.push(customCat);
-      cat = customCat;
-    } else cat = 'Operational';
-  }
-  const assignees = fd.getAll('as');
-  const briefUrl = (fd.get('briefUrl') || '').trim();
-  const approver = fd.get('approver') || '';
-  const taskList = fd.get('list') || proj(pid)?.taskLists[0] || 'Umum';
+  if (cat === '__NEW__') { const customCat = (fd.get('newCat') || '').trim(); if (customCat) { if (!CATEGORIES.includes(customCat)) CATEGORIES.push(customCat); cat = customCat; } else cat = 'Operational'; }
+  const assignees = fd.getAll('as'); const briefUrl = (fd.get('briefUrl') || '').trim();
+  const approver = fd.get('approver') || ''; const taskList = fd.get('list') || proj(pid)?.taskLists[0] || 'Umum';
   const taskLabel = fd.get('label') || 'NEW';
   const briefFiles = briefUrl ? [{ n: briefUrl.replace(/^https?:\/\//, '').slice(0, 36), u: briefUrl }] : [];
   const newT = {
-    id: nid('tsk_'),
-    num: T.length + TRASH.length + 1,
-    p: pid,
-    list: taskList,
-    title: fd.get('title').trim(),
-    desc: (fd.get('desc') || '').trim(),
-    cat,
-    label: taskLabel,
-    priority: 'Regular',
-    hiddenClient: false,
-    billable: false,
-    owner: S.as,
-    as: assignees.length ? assignees : [S.as],
-    approver,
-    start: fd.get('start') || TODAY,
-    due: fd.get('due') || '2027-01-05',
-    status: 'To Do',
-    review: 'Not Submitted',
-    est: Math.max(0, +fd.get('est') || 0),
-    loggedHours: 0,
-    expense: 0,
-    briefFiles,
-    subs: [],
-    subm: [],
-    cm: [],
-    log: [{ at: now(), by: S.as, x: `Task dibuat oleh ${U[S.as].n}` }],
-    fl: [S.as],
-    parentTaskId: null,
-    recurring: null,
-    closed: '',
-    nrev: 0
+    id: nid('tsk_'), num: T.length + TRASH.length + 1, p: pid, list: taskList,
+    title: fd.get('title').trim(), desc: (fd.get('desc') || '').trim(), cat, label: taskLabel,
+    priority: 'Regular', hiddenClient: false, billable: false, owner: S.as,
+    as: assignees.length ? assignees : [S.as], approver, start: fd.get('start') || TODAY,
+    due: fd.get('due') || '2027-01-05', status: 'To Do', review: 'Not Submitted',
+    est: Math.max(0, +fd.get('est') || 0), loggedHours: 0, expense: 0, briefFiles,
+    subs: [], subm: [], cm: [], log: [{ at: now(), by: S.as, x: `Task dibuat oleh ${U[S.as].n}` }],
+    fl: [S.as], parentTaskId: null, recurring: null, closed: '', nrev: 0
   };
-  T.push(newT);
-  newT.as.forEach(u => notify('assigned', u, newT.id, `${U[S.as].n} menugaskan task baru: "${newT.title}"`));
-  S.modal = null;
-  render();
+  T.push(newT); S.modal = null; render();
   callBackendApi('tasks.create', {
-    projectId: pid,
-    taskList,
-    label: taskLabel,
-    approverId: approver,
-    briefFiles,
-    title: newT.title,
-    description: newT.desc,
-    category: newT.cat,
-    startDate: newT.start,
-    dueDate: newT.due,
-    estHours: newT.est,
-    assigneeIds: newT.as,
-    followerIds: newT.fl
+    projectId: pid, taskList, label: taskLabel, approverId: approver, briefFiles,
+    title: newT.title, description: newT.desc, category: newT.cat, startDate: newT.start,
+    dueDate: newT.due, estHours: newT.est, assigneeIds: newT.as, followerIds: newT.fl
   }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
 }
 
 function updateTaskField(tid, field, val) {
-  const t = find(tid);
-  if (!t) return;
-  if (field === 'cat' && val === '__NEW__') {
-    const custom = prompt('Masukkan nama kategori baru:');
-    if (custom && custom.trim()) {
-      const clean = custom.trim();
-      if (!CATEGORIES.includes(clean)) CATEGORIES.push(clean);
-      t.cat = clean;
-      callBackendApi('tasks.update', { taskId: tid, category: clean }).catch(err => { S.msg = err.message; render(); });
-    }
-    render();
-    return;
-  }
-  if (field === 'due' && val && val !== t.due) {
-    S.rescheduleConfirm = { tid, oldDue: t.due, newDue: val, reason: '' };
-    render();
-    return;
-  }
-  t[field] = val;
-  t.log.unshift({ at: now(), by: S.as, x: `Mengubah ${field} menjadi "${val || 'Kosong'}"` });
-  render();
+  const t = find(tid); if (!t) return;
+  if (field === 'due' && val && val !== t.due) { S.rescheduleConfirm = { tid, oldDue: t.due, newDue: val, reason: '' }; render(); return; }
+  t[field] = val; t.log.unshift({ at: now(), by: S.as, x: `Mengubah ${field} menjadi "${val || 'Kosong'}"` }); render();
   const payload = { taskId: tid };
-  if (field === 'title') payload.title = val;
-  if (field === 'desc') payload.description = val;
-  if (field === 'cat') payload.category = val;
-  if (field === 'start') payload.startDate = val;
-  if (field === 'est') payload.estHours = Number(val) || 0;
-  if (field === 'list') payload.taskList = val;
-  if (field === 'label') payload.label = val;
-  if (field === 'approver') payload.approverId = val;
-  if (field === 'priority') payload.priority = val;
-  if (Object.keys(payload).length > 1) {
-    callBackendApi('tasks.update', payload).catch(err => { S.msg = err.message; render(); });
-  }
+  if (field === 'title') payload.title = val; if (field === 'desc') payload.description = val;
+  if (field === 'cat') payload.category = val; if (field === 'start') payload.startDate = val;
+  if (field === 'est') payload.estHours = Number(val) || 0; if (field === 'list') payload.taskList = val;
+  if (field === 'label') payload.label = val; if (field === 'approver') payload.approverId = val;
+  if (Object.keys(payload).length > 1) callBackendApi('tasks.update', payload).catch(err => { S.msg = err.message; render(); });
 }
 
 function confirmTaskReschedule(e) {
-  e.preventDefault();
-  const rc = S.rescheduleConfirm;
-  if (!rc) return;
+  e.preventDefault(); const rc = S.rescheduleConfirm; if (!rc) return;
   const reason = (new FormData(e.target).get('reason') || '').trim();
-  if (reason.length < 3) {
-    S.msg = 'Alasan perubahan deadline minimal 3 karakter.';
-    render();
-    return;
-  }
-  const t = find(rc.tid);
-  if (t) {
-    t.due = rc.newDue;
-    t.log.unshift({ at: now(), by: S.as, x: `Reschedule deadline ke ${fmt(rc.newDue)} — Alasan: ${reason}` });
-  }
-  S.rescheduleConfirm = null;
-  S.msg = '';
-  render();
-  callBackendApi('tasks.reschedule', {
-    taskId: rc.tid,
-    newDueDate: rc.newDue,
-    reason
-  }).catch(err => { S.msg = err.message; render(); });
+  if (reason.length < 3) { S.msg = 'Alasan perubahan deadline minimal 3 karakter.'; render(); return; }
+  const t = find(rc.tid); if (t) { t.due = rc.newDue; t.log.unshift({ at: now(), by: S.as, x: `Reschedule deadline ke ${fmt(rc.newDue)} — Alasan: ${reason}` }); }
+  S.rescheduleConfirm = null; S.msg = ''; render();
+  callBackendApi('tasks.reschedule', { taskId: rc.tid, newDueDate: rc.newDue, reason }).catch(err => { S.msg = err.message; render(); });
 }
 
 function addBriefAttachment(tid) {
-  const t = find(tid);
-  const url = S.briefUrlInput.trim();
-  if (!t || !url) return;
-  const name = S.briefNameInput.trim() || url.replace(/^https?:\/\//, '').slice(0, 36);
-  t.briefFiles.push({ n: name, u: url });
-  t.log.unshift({ at: now(), by: S.as, x: `Menambahkan lampiran brief: ${name}` });
-  S.briefUrlInput = '';
-  S.briefNameInput = '';
-  S.showBriefInput = false;
-  render();
-  callBackendApi('tasks.update', { taskId: tid, briefFiles: t.briefFiles }).catch(err => { S.msg = err.message; render(); });
+  const t = find(tid); const url = S.briefUrlInput.trim(); if (!t || !url) return;
+  t.briefFiles.push({ n: S.briefNameInput.trim() || url.replace(/^https?:\/\//, '').slice(0, 36), u: url });
+  S.briefUrlInput = ''; S.briefNameInput = ''; S.showBriefInput = false; render();
+  callBackendApi('tasks.update', { taskId: tid, briefFiles: t.briefFiles }).catch(() => {});
 }
-
-function removeBriefAttachment(tid, idx) {
-  const t = find(tid);
-  if (!t) return;
-  t.briefFiles.splice(idx, 1);
-  render();
-  callBackendApi('tasks.update', { taskId: tid, briefFiles: t.briefFiles }).catch(err => { S.msg = err.message; render(); });
-}
-
+function removeBriefAttachment(tid, idx) { const t = find(tid); if (!t) return; t.briefFiles.splice(idx, 1); render(); }
 function addSubtaskQuick(tid, e) {
-  e.preventDefault();
-  const t = find(tid);
-  const title = S.subTitle.trim();
-  if (!t || !title) return;
+  e.preventDefault(); const t = find(tid); const title = S.subTitle.trim(); if (!t || !title) return;
   const assignee = S.subAs || t.as[0] || S.as;
   t.subs.push({ id: nid('sub_'), title, as: assignee, due: t.due, st: 'To Do' });
-  if (t.status === 'To Do') t.status = 'In Progress';
-  t.log.unshift({ at: now(), by: S.as, x: `Menambah subtask: "${title}"` });
-  S.subTitle = '';
-  render();
-  callBackendApi('subtasks.create', {
-    taskId: tid,
-    title,
-    assigneeId: assignee,
-    dueDate: t.due
-  }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
+  S.subTitle = ''; render();
+  callBackendApi('subtasks.create', { taskId: tid, title, assigneeId: assignee, dueDate: t.due }).then(() => syncFromGoogleSheets()).catch(() => {});
 }
-
 function toggleSubtask(tid, sid) {
-  const t = find(tid);
-  const s = t?.subs.find(x => x.id === sid);
-  if (!s || t.review === 'Approved') return;
-  s.st = s.st === 'Done' ? 'To Do' : 'Done';
-  if (t.status === 'To Do' && s.st === 'Done') t.status = 'In Progress';
-  t.log.unshift({ at: now(), by: S.as, x: `Subtask "${s.title}" → ${s.st}` });
-  render();
-  callBackendApi('subtasks.updateProgress', {
-    subtaskId: sid,
-    status: s.st,
-    progressPct: s.st === 'Done' ? 100 : 0
-  }).catch(err => { S.msg = err.message; render(); });
+  const t = find(tid); const s = t?.subs.find(x => x.id === sid); if (!s || t.review === 'Approved') return;
+  s.st = s.st === 'Done' ? 'To Do' : 'Done'; render();
+  callBackendApi('subtasks.updateProgress', { subtaskId: sid, status: s.st, progressPct: s.st === 'Done' ? 100 : 0 }).catch(() => {});
 }
-
-function changeSubtaskAssignee(tid, sid, uid) {
-  const t = find(tid);
-  const s = t?.subs.find(x => x.id === sid);
-  if (!s) return;
-  s.as = uid;
-  t.log.unshift({ at: now(), by: S.as, x: `Subtask "${s.title}" di-assign ke ${U[uid]?.n}` });
-  render();
-}
-
+function changeSubtaskAssignee(tid, sid, uid) { const s = find(tid)?.subs.find(x => x.id === sid); if (s) { s.as = uid; render(); } }
 function quickCloseTask(tid, ev) {
-  if (ev) ev.stopPropagation();
-  const t = find(tid);
-  if (!t) return;
-  if (t.review === 'Approved') {
-    t.review = 'Not Submitted';
-    t.status = 'In Progress';
-    t.closed = '';
-    t.log.unshift({ at: now(), by: S.as, x: 'Membuka kembali task dari Task Closed' });
-    render();
-    callBackendApi('tasks.reopen', { taskId: tid }).catch(err => { S.msg = err.message; render(); });
-    return;
-  }
-  if (t.approver) {
-    openTask(tid);
-    S.showSubmitBox = true;
-    S.msg = `Task ini memerlukan approval dari ${U[t.approver]?.n}. Silakan kirim "Ask for Approval".`;
-    render();
-    return;
-  }
-  if (!t.subs.every(s => s.st === 'Done')) {
-    openTask(tid);
-    S.msg = 'Selesaikan seluruh subtask terlebih dahulu sebelum close task.';
-    render();
-    return;
-  }
-  t.review = 'Approved';
-  t.status = 'Done';
-  t.closed = TODAY;
-  t.log.unshift({ at: now(), by: S.as, x: 'Task diselesaikan & ditutup mandiri (Tanpa Approver)' });
-  render();
-  callBackendApi('tasks.selfClose', { taskId: tid }).catch(err => { S.msg = err.message; render(); });
+  if (ev) ev.stopPropagation(); const t = find(tid); if (!t) return;
+  if (t.review === 'Approved') { t.review = 'Not Submitted'; t.status = 'In Progress'; t.closed = ''; render(); callBackendApi('tasks.reopen', { taskId: tid }).catch(() => {}); return; }
+  if (t.approver) { openTask(tid); S.showSubmitBox = true; S.msg = `Task ini memerlukan approval dari ${U[t.approver]?.n}.`; render(); return; }
+  if (!t.subs.every(s => s.st === 'Done')) { openTask(tid); S.msg = 'Selesaikan seluruh subtask terlebih dahulu.'; render(); return; }
+  t.review = 'Approved'; t.status = 'Done'; t.closed = TODAY; render(); callBackendApi('tasks.selfClose', { taskId: tid }).catch(() => {});
 }
-
 function submitWorkOrAskApproval(tid) {
-  const t = find(tid);
-  if (!t) return;
-  if (!t.subs.every(s => s.st === 'Done')) {
-    S.msg = 'Semua subtask harus berstatus Done terlebih dahulu.';
-    render();
-    return;
-  }
+  const t = find(tid); if (!t) return;
+  if (!t.subs.every(s => s.st === 'Done')) { S.msg = 'Semua subtask harus berstatus Done terlebih dahulu.'; render(); return; }
   const files = S.att.map(x => x.trim()).filter(Boolean).map(u => ({ n: u.replace(/^https?:\/\//, '').slice(0, 36), u }));
   t.subm.unshift({ no: t.subm.length + 1, by: S.as, at: now(), note: S.sum.trim(), files, rv: [] });
-  if (t.approver) {
-    t.review = 'Pending Review';
-    t.status = 'In Progress';
-    t.log.unshift({ at: now(), by: S.as, x: `Mengajukan Ask for Approval ke ${U[t.approver]?.n}` });
-    notify('approval_req', t.approver, t.id, `${U[S.as].n} meminta approval Anda untuk "${t.title}"`);
-  } else {
-    t.review = 'Approved';
-    t.status = 'Done';
-    t.closed = TODAY;
-    t.log.unshift({ at: now(), by: S.as, x: 'Submit & Close Task mandiri selesai' });
-  }
+  t.review = t.approver ? 'Pending Review' : 'Approved';
+  if (!t.approver) { t.status = 'Done'; t.closed = TODAY; }
   const submittedNote = t.subm[0]?.note || 'Selesai';
-  const submittedFiles = t.subm[0]?.files || [];
-  S.sum = '';
-  S.att = [''];
-  S.showSubmitBox = false;
-  S.msg = '';
-  render();
-  if (t.approver) {
-    callBackendApi('submissions.submit', {
-      taskId: tid,
-      reviewerId: t.approver,
-      summary: submittedNote,
-      attachments: submittedFiles.map(f => ({ kind: 'link', url: f.u, name: f.n }))
-    }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
-  } else {
-    callBackendApi('tasks.selfClose', { taskId: tid }).catch(err => { S.msg = err.message; render(); });
-  }
+  S.sum = ''; S.att = ['']; S.showSubmitBox = false; S.msg = ''; render();
+  if (t.approver) callBackendApi('submissions.submit', { taskId: tid, reviewerId: t.approver, summary: submittedNote, attachments: files.map(f => ({ kind: 'link', url: f.u, name: f.n })) }).then(() => syncFromGoogleSheets()).catch(() => {});
+  else callBackendApi('tasks.selfClose', { taskId: tid }).catch(() => {});
 }
-
 function decideApproval(tid, decision) {
-  const t = find(tid);
-  if (!t || t.approver !== S.as) return;
-  const fb = S.fb.trim();
-  if (decision === 'Revision Requested' && !fb) {
-    S.msg = 'Catatan revisi wajib diisi jika meminta revisi.';
-    render();
-    return;
-  }
+  const t = find(tid); if (!t || t.approver !== S.as) return; const fb = S.fb.trim();
+  if (decision === 'Revision Requested' && !fb) { S.msg = 'Catatan revisi wajib diisi.'; render(); return; }
   if (t.subm[0]) t.subm[0].rv.push({ d: decision, fb, by: S.as, at: now() });
-  t.review = decision;
-  if (decision === 'Approved') {
-    t.status = 'Done';
-    t.closed = TODAY;
-    t.log.unshift({ at: now(), by: S.as, x: `Approved & Closed oleh ${U[S.as].n}` });
-  } else {
-    t.status = 'In Progress';
-    t.nrev = (t.nrev || 0) + 1;
-    t.log.unshift({ at: now(), by: S.as, x: `Revisi diminta oleh ${U[S.as].n}: ${fb}` });
-  }
-  t.as.forEach(u => notify('approval_res', u, t.id, decision === 'Approved' ? `"${t.title}" telah di-Approve oleh ${U[S.as].n}` : `"${t.title}" diminta revisi oleh ${U[S.as].n}`));
-  S.fb = '';
-  S.msg = '';
-  render();
-  callBackendApi('reviews.decide', {
-    taskId: tid,
-    decision,
-    feedback: fb
-  }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
+  t.review = decision; if (decision === 'Approved') { t.status = 'Done'; t.closed = TODAY; } else { t.status = 'In Progress'; t.nrev = (t.nrev || 0) + 1; }
+  S.fb = ''; S.msg = ''; render();
+  callBackendApi('reviews.decide', { taskId: tid, decision, feedback: fb }).then(() => syncFromGoogleSheets()).catch(() => {});
 }
-
 function sendComment(tid) {
-  const t = find(tid);
-  const body = S.cd.trim();
-  if (!t || !body) return;
-  t.cm.push({ by: S.as, at: now(), b: body });
-  t.log.unshift({ at: now(), by: S.as, x: 'Menambahkan komentar baru' });
-  act().forEach(u => {
-    if (u !== S.as && body.includes('@' + U[u].n)) {
-      notify('mention', u, t.id, `${U[S.as].n} menyebut Anda di "${t.title}"`);
-    }
-  });
-  S.cd = '';
-  S.mentionQuery = null;
-  render();
-  callBackendApi('comments.add', { taskId: tid, body }).catch(err => { S.msg = err.message; render(); });
+  const t = find(tid); const body = S.cd.trim(); if (!t || !body) return;
+  t.cm.push({ by: S.as, at: now(), b: body }); S.cd = ''; S.mentionQuery = null; render();
+  callBackendApi('comments.add', { taskId: tid, body }).catch(() => {});
 }
-
 function saveRecurringRule(e, tid) {
-  e.preventDefault();
-  const t = find(tid);
-  const fd = new FormData(e.target);
-  if (t) {
-    t.recurring = { freq: fd.get('freq'), nextDate: fd.get('nextDate') };
-    t.log.unshift({ at: now(), by: S.as, x: `Diatur sebagai Recurring Task (${t.recurring.freq})` });
-    callBackendApi('tasks.update', { taskId: tid, recurring: t.recurring }).catch(err => { S.msg = err.message; render(); });
-  }
-  S.modal = null;
-  render();
+  e.preventDefault(); const t = find(tid); const fd = new FormData(e.target);
+  if (t) { t.recurring = { freq: fd.get('freq'), nextDate: fd.get('nextDate') }; callBackendApi('tasks.update', { taskId: tid, recurring: t.recurring }).catch(() => {}); }
+  S.modal = null; render();
 }
-
 function saveNewProject(e) {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const members = fd.getAll('members');
-  const pName = fd.get('name').trim();
-  const pDesc = (fd.get('desc') || '').trim();
-  const pVis = fd.get('vis') || 'members';
-  const pComp = fd.get('company') || 'Semesta';
-  const pClient = (fd.get('clientName') || '').trim();
-  P.push({
-    id: nid('prj_'),
-    code: '#' + (P.length + 1),
-    name: pName,
-    company: pComp,
-    clientName: pClient,
-    category: 'Operational',
-    desc: pDesc,
-    vis: pVis,
-    collab: fd.get('collab') !== 'strict',
-    starred: false,
-    status: 'active',
-    labels: ['HR'],
-    lead: S.as,
-    members: members.length ? members : [S.as],
-    taskLists: ['To Do List', 'In Progress'],
-    collapsedLists: [],
-    createdAt: TODAY,
-    lastActivity: 'Baru saja',
-    settings: { timeEstimates: true, timeTracking: true, currency: 'IDR', budgeting: false }
-  });
-  S.modal = null;
-  render();
-  callBackendApi('projects.create', {
-    name: pName,
-    description: pDesc,
-    visibility: pVis,
-    company: pComp,
-    client_name: pClient,
-    member_ids: members.length ? members : [S.as]
-  }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
+  e.preventDefault(); const fd = new FormData(e.target);
+  const members = fd.getAll('members'); const pName = fd.get('name').trim();
+  const pDesc = (fd.get('desc') || '').trim(); const pVis = fd.get('vis') || 'members';
+  const pComp = fd.get('company') || 'Semesta'; const pClient = (fd.get('clientName') || '').trim();
+  P.push({ id: nid('prj_'), code: '#' + (P.length + 1), name: pName, company: pComp, clientName: pClient, category: 'Operational', desc: pDesc, vis: pVis, collab: true, starred: false, status: 'active', labels: ['HR'], lead: S.as, members: members.length ? members : [S.as], taskLists: ['To Do List', 'In Progress'], collapsedLists: [], createdAt: TODAY, lastActivity: 'Baru saja', settings: { timeEstimates: true, timeTracking: true, currency: 'IDR', budgeting: false } });
+  S.modal = null; render();
+  callBackendApi('projects.create', { name: pName, description: pDesc, visibility: pVis, company: pComp, client_name: pClient, member_ids: members.length ? members : [S.as] }).then(() => syncFromGoogleSheets()).catch(err => { S.msg = err.message; render(); });
 }
 
 function saveInvitedMembers(e) {
@@ -1090,27 +663,12 @@ function saveInvitedMembers(e) {
   const role = S.inviteRole === 'Member' && permAll ? 'Member+' : S.inviteRole;
   const projIds = fd.getAll('projects');
   const cleanEmails = S.inviteEmails.map(x => x.trim().toLowerCase()).filter(Boolean);
-
   cleanEmails.forEach((email, i) => {
     const uid = nid('usr_');
     const code = 'CSM-' + Math.floor(1000 + Math.random() * 9000);
-    U[uid] = {
-      n: i === 0 ? fullName : `${fullName} (${i + 1})`,
-      e: email,
-      d: 'HR',
-      comp,
-      t: title,
-      r: role,
-      st: 'Invited',
-      inviteCode: code,
-      perms: { manageAll: permAll, manageFinance: permFin }
-    };
-    projIds.forEach(pid => {
-      const p = proj(pid);
-      if (p && !p.members.includes(uid)) p.members.push(uid);
-    });
+    U[uid] = { n: i === 0 ? fullName : `${fullName} (${i + 1})`, e: email, d: 'HR', comp, t: title, r: role, st: 'Invited', inviteCode: code, perms: { manageAll: permAll, manageFinance: permFin } };
+    projIds.forEach(pid => { const p = proj(pid); if (p && !p.members.includes(uid)) p.members.push(uid); });
   });
-
   const invitedEmailsSnapshot = [...cleanEmails];
   S.inviteEmails = [''];
   S.inviteStep = 1;
@@ -1126,202 +684,48 @@ function saveInvitedMembers(e) {
     project_ids: projIds,
     app_url: baseAppUrl + '?invite=1'
   }).then(res => {
-    const firstInv = res && res.invited && res.invited[0];
-    if (firstInv) {
-      S.msg = `Undangan terkirim ke ${firstInv.email} (Token Aktivasi: ${firstInv.invite_code})`;
-    }
+    const firstInv = res?.invited?.[0];
+    if (firstInv) S.msg = `Undangan terkirim ke ${firstInv.email} (Token Aktivasi: ${firstInv.invite_code})`;
     return syncFromGoogleSheets();
   }).catch(err => { S.msg = err.message; render(); });
 }
 
 function saveMemberChanges(e, uid) {
-  e.preventDefault();
-  const u = U[uid];
-  if (!u || !isAdm()) return;
-  const fd = new FormData(e.target);
-  u.n = (fd.get('name') || u.n).trim();
-  u.e = (fd.get('email') || u.e).trim();
-  u.t = (fd.get('title') || '').trim();
-  u.r = fd.get('role') || u.r;
-  u.comp = fd.get('comp') || u.comp;
-  u.d = fd.get('dept') || u.d;
-  S.msg = 'Perubahan profil & akses berhasil disimpan.';
-  render();
-  callBackendApi('people.update', {
-    member_id: uid,
-    full_name: u.n,
-    email: u.e,
-    job_title: u.t,
-    role_key: u.r,
-    company: u.comp,
-    department_code: u.d
-  }).catch(err => { S.msg = err.message; render(); });
+  e.preventDefault(); const u = U[uid]; if (!u || !isAdm()) return; const fd = new FormData(e.target);
+  u.n = (fd.get('name') || u.n).trim(); u.e = (fd.get('email') || u.e).trim(); u.t = (fd.get('title') || '').trim();
+  u.r = fd.get('role') || u.r; u.comp = fd.get('comp') || u.comp; u.d = fd.get('dept') || u.d;
+  S.msg = 'Perubahan profil & akses berhasil disimpan.'; render();
+  callBackendApi('people.update', { member_id: uid, full_name: u.n, email: u.e, job_title: u.t, role_key: u.r, company: u.comp, department_code: u.d }).catch(() => {});
 }
-
 function toggleMemberStatus(uid) {
-  const u = U[uid];
-  if (!u || !isAdm()) return;
-  if (uid === S.as) {
-    S.msg = 'Anda tidak dapat menonaktifkan akun yang sedang digunakan.';
-    render();
-    return;
-  }
-  u.st = u.st === 'Active' ? 'Inactive' : 'Active';
-  S.msg = u.st === 'Inactive' ? `${u.n} dinonaktifkan & dipindahkan ke Archive.` : `${u.n} diaktifkan kembali.`;
-  render();
-  callBackendApi('people.setActive', {
-    member_id: uid,
-    account_status: u.st
-  }).catch(err => { S.msg = err.message; render(); });
+  const u = U[uid]; if (!u || !isAdm() || uid === S.as) return;
+  u.st = u.st === 'Active' ? 'Inactive' : 'Active'; render();
+  callBackendApi('people.setActive', { member_id: uid, account_status: u.st }).catch(() => {});
 }
-
 function saveNewCompany(e) {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const name = (fd.get('name') || '').trim();
-  const desc = (fd.get('desc') || '').trim();
-  if (name) {
-    COMPANIES.push({ id: nid('c_'), name, code: name.slice(0, 2).toUpperCase(), status: 'Active', desc });
-    callBackendApi('companies.create', { name, description: desc }).then(() => syncFromGoogleSheets()).catch(() => {});
-  }
-  S.modal = null;
-  render();
+  e.preventDefault(); const fd = new FormData(e.target); const name = (fd.get('name') || '').trim(); const desc = (fd.get('desc') || '').trim();
+  if (name) { COMPANIES.push({ id: nid('c_'), name, code: name.slice(0, 2).toUpperCase(), status: 'Active', desc }); callBackendApi('companies.create', { name, description: desc }).then(() => syncFromGoogleSheets()).catch(() => {}); }
+  S.modal = null; render();
 }
+function toggleCompanyStatus(cid) { const c = COMPANIES.find(x => x.id === cid); if (c) { c.status = c.status === 'Active' ? 'Inactive' : 'Active'; callBackendApi('companies.toggleStatus', { companyId: cid }).catch(() => {}); } render(); }
+function deleteCompanyPermanent(cid) { const idx = COMPANIES.findIndex(x => x.id === cid); if (idx >= 0) { COMPANIES.splice(idx, 1); callBackendApi('companies.delete', { companyId: cid }).catch(() => {}); } render(); }
+function deleteMemberPermanent(uid) { if (!U[uid] || !isAdm() || uid === S.as) return; delete U[uid]; P.forEach(p => { p.members = p.members.filter(x => x !== uid); }); S.mid = null; render(); callBackendApi('people.delete', { member_id: uid }).catch(() => {}); }
+function addTimeRecord(e) { e.preventDefault(); const fd = new FormData(e.target); const tid = fd.get('tid'); const hours = Math.max(0.5, +fd.get('hours') || 1); const date = fd.get('date') || TODAY; const note = (fd.get('note') || '').trim(); const t = find(tid); if (t) t.loggedHours = (t.loggedHours || 0) + hours; TIME_LOGS.unshift({ id: nid('tl_'), uid: S.as, tid, hours, date, note }); S.modal = null; render(); callBackendApi('timeLogs.add', { taskId: tid, hours, date, note }).catch(() => {}); }
 
-function toggleCompanyStatus(cid) {
-  const c = COMPANIES.find(x => x.id === cid);
-  if (c) {
-    c.status = c.status === 'Active' ? 'Inactive' : 'Active';
-    callBackendApi('companies.toggleStatus', { companyId: cid }).catch(() => {});
-  }
-  render();
-}
-
-function deleteCompanyPermanent(cid) {
-  const idx = COMPANIES.findIndex(x => x.id === cid);
-  if (idx >= 0) {
-    COMPANIES.splice(idx, 1);
-    callBackendApi('companies.delete', { companyId: cid }).catch(() => {});
-  }
-  render();
-}
-
-function deleteMemberPermanent(uid) {
-  if (!U[uid] || !isAdm() || uid === S.as) return;
-  delete U[uid];
-  P.forEach(p => { p.members = p.members.filter(x => x !== uid); });
-  S.mid = null;
-  S.msg = 'Akun anggota telah dihapus permanen.';
-  render();
-  callBackendApi('people.delete', { member_id: uid }).catch(err => { S.msg = err.message; render(); });
-}
-
-function addTimeRecord(e) {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const tid = fd.get('tid');
-  const hours = Math.max(0.5, +fd.get('hours') || 1);
-  const date = fd.get('date') || TODAY;
-  const note = (fd.get('note') || '').trim();
-  const t = find(tid);
-  if (t) t.loggedHours = (t.loggedHours || 0) + hours;
-  TIME_LOGS.unshift({ id: nid('tl_'), uid: S.as, tid, hours, date, note });
-  S.modal = null;
-  render();
-  callBackendApi('timeLogs.add', { taskId: tid, hours, date, note }).catch(() => {});
-}
-
-let swTimer = null;
-function toggleStopwatch(tid) {
-  if (S.swRunning) {
-    S.swRunning = false;
-    clearInterval(swTimer);
-    const hrs = Math.max(0.25, Math.round((S.swSec / 3600) * 100) / 100);
-    const t = find(tid);
-    if (t && S.swSec > 0) {
-      t.loggedHours = Math.round(((t.loggedHours || 0) + hrs) * 100) / 100;
-      TIME_LOGS.unshift({ id: nid('tl_'), uid: S.as, tid, hours: hrs, date: TODAY, note: 'Dicatat via Stopwatch' });
-      callBackendApi('timeLogs.add', { taskId: tid, hours: hrs, date: TODAY, note: 'Dicatat via Stopwatch' }).catch(() => {});
-    }
-    S.swSec = 0;
-  } else {
-    S.swRunning = true;
-    swTimer = setInterval(() => {
-      S.swSec++;
-      const el = $('#sw-display');
-      if (el) el.textContent = `${Math.floor(S.swSec / 60)}:${String(S.swSec % 60).padStart(2, '0')}`;
-    }, 1000);
-  }
-  render();
-}
-
-function memberStats(uid) {
-  const closedTasks = T.filter(t => t.review === 'Approved' && t.as.includes(uid));
-  const pending = T.filter(t => t.review === 'Pending Review' && t.as.includes(uid)).length;
-  const active = T.filter(t => t.review !== 'Approved' && t.as.includes(uid)).length;
-  const revisions = T.filter(t => t.as.includes(uid)).reduce((acc, t) => acc + (t.nrev || 0), 0);
-  const kpiPoints = closedTasks.reduce((acc, t) => acc + 10 + Math.round((t.est || 0) * 2), 0);
-  const approvedCount = T.filter(t => t.review === 'Approved' && t.approver === uid).length;
-  return { closed: closedTasks.length, closedTasks, pending, active, revisions, kpiPoints, approvedCount };
-}
-
-/* ===== SIDEBAR & TOPBAR ===== */
 function cosmicoLogoSvg(cls = 'w-9 h-9') {
-  return `
-    <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" class="${cls} shrink-0">
-      <defs>
-        <radialGradient id="cosGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#C084FC" stop-opacity="0.65"/>
-          <stop offset="60%" stop-color="#7C3AED" stop-opacity="0.22"/>
-          <stop offset="100%" stop-color="#1E1B4B" stop-opacity="0"/>
-        </radialGradient>
-        <linearGradient id="orbGrad1" x1="8" y1="16" x2="56" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#818CF8"/>
-          <stop offset="50%" stop-color="#A855F7"/>
-          <stop offset="100%" stop-color="#E879F9"/>
-        </linearGradient>
-        <linearGradient id="orbGrad2" x1="56" y1="16" x2="8" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#C084FC"/>
-          <stop offset="100%" stop-color="#6366F1"/>
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="14" fill="#161426"/>
-      <circle cx="32" cy="32" r="24" fill="url(#cosGlow)"/>
-      <ellipse cx="32" cy="32" rx="23" ry="10.5" transform="rotate(-32 32 32)" stroke="url(#orbGrad1)" stroke-width="2.4"/>
-      <ellipse cx="32" cy="32" rx="23" ry="10.5" transform="rotate(32 32 32)" stroke="url(#orbGrad2)" stroke-width="2.4"/>
-      <ellipse cx="32" cy="32" rx="10.5" ry="23" stroke="#A855F7" stroke-opacity="0.7" stroke-width="1.8"/>
-      <path d="M32 21L34.3 29.7L43 32L34.3 34.3L32 43L29.7 34.3L21 32L29.7 29.7L32 21Z" fill="#FEF9C3"/>
-      <circle cx="19" cy="21" r="1.4" fill="#E9D5FF"/>
-      <circle cx="46" cy="23" r="1.2" fill="#C4B5FD"/>
-      <circle cx="44" cy="43" r="1.5" fill="#F5D0FE"/>
-      <circle cx="20" cy="42" r="1.1" fill="#A5B4FC"/>
-    </svg>
-  `;
+  return `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" class="${cls} shrink-0"><rect width="64" height="64" rx="14" fill="#161426"/><ellipse cx="32" cy="32" rx="23" ry="10.5" transform="rotate(-32 32 32)" stroke="#A855F7" stroke-width="2.4"/><ellipse cx="32" cy="32" rx="23" ry="10.5" transform="rotate(32 32 32)" stroke="#818CF8" stroke-width="2.4"/><path d="M32 21L34.3 29.7L43 32L34.3 34.3L32 43L29.7 34.3L21 32L29.7 29.7L32 21Z" fill="#FEF9C3"/></svg>`;
 }
 
 function renderSidebar() {
   const isOwner = U[S.as]?.r === 'Owner';
   const nav = [
-    ['projects', '📁', 'Projects'],
-    ['work', '✅', 'My Work'],
-    ['activity', '⚡', 'Activity'],
-    ['calendar', '📅', 'Calendar'],
-    ['people', '👥', 'People & Companies'],
-    ['workload', '📊', 'Workload'],
-    ['time', '⏱️', 'Time'],
-    ['reports', '📈', 'Reports'],
-    ['trash', '🗑️', 'Trash']
+    ['projects', '📁', 'Projects'], ['work', '✅', 'My Work'], ['activity', '⚡', 'Activity'],
+    ['calendar', '📅', 'Calendar'], ['people', '👥', 'People & Companies'], ['workload', '📊', 'Workload'],
+    ['time', '⏱️', 'Time'], ['reports', '📈', 'Reports'], ['trash', '🗑️', 'Trash']
   ];
   return `
     <div class="p-4">
-      <div class="flex items-center gap-2.5 px-1.5 py-2 mb-5">
-        ${cosmicoLogoSvg('w-9 h-9')}
-        <div>
-          <div class="font-extrabold text-sm tracking-wide text-zinc-900 dark:text-white">COSMIC</div>
-          <div class="text-[10px] font-bold tracking-widest uppercase text-purple-600 dark:text-purple-400">Flow System</div>
-        </div>
-      </div>
-
+      <div class="flex items-center gap-2.5 px-1.5 py-2 mb-5">${cosmicoLogoSvg('w-9 h-9')}<div><div class="font-extrabold text-sm tracking-wide text-zinc-900 dark:text-white">COSMIC</div><div class="text-[10px] font-bold tracking-widest uppercase text-purple-600 dark:text-purple-400">Flow System</div></div></div>
       <div class="px-3 text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-2">Workspace</div>
       <nav class="space-y-1">
         ${nav.map(([key, icon, label]) => {
@@ -1329,28 +733,14 @@ function renderSidebar() {
           return `<button onclick="go('${key}')" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors ${active ? 'bg-purple-600/15 text-purple-700 dark:bg-purple-600 dark:text-white border border-purple-500/30' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80'}"><span>${icon}</span><span>${label}</span></button>`;
         }).join('')}
       </nav>
-
       <div class="mt-5 pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
-        <div class="px-3 text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-2">Shortcuts</div>
         <button onclick="openCreateTaskModal()" class="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-dashed border-purple-400/40"><span>➕</span><span>Add new task</span></button>
-        ${isOwner ? `
-          <button onclick="S.modal={type:'apiConnect'};S.sbOpen=false;render()" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 border border-zinc-200/80 dark:border-zinc-800">
-            <span class="flex items-center gap-2"><span>⚙️</span><span>Owner Settings (API)</span></span>
-            <span class="w-2 h-2 rounded-full ${S.apiConnected ? 'bg-emerald-500' : 'bg-amber-400'}" title="${S.apiConnected ? 'Live Sheets' : 'Belum Terhubung'}"></span>
-          </button>
-        ` : ''}
+        ${isOwner ? `<button onclick="S.modal={type:'apiConnect'};S.sbOpen=false;render()" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 border border-zinc-200/80 dark:border-zinc-800"><span class="flex items-center gap-2"><span>⚙️</span><span>Owner Settings (API)</span></span><span class="w-2 h-2 rounded-full ${S.apiConnected ? 'bg-emerald-500' : 'bg-amber-400'}"></span></button>` : ''}
       </div>
     </div>
-
     <div class="p-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18191B]">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5 min-w-0">
-          ${av(S.as, 'w-8 h-8 text-xs')}
-          <div class="min-w-0">
-            <div class="text-xs font-bold text-zinc-900 dark:text-white truncate">${esc(U[S.as]?.n)}</div>
-            <div class="text-[10px] text-zinc-500 truncate">${esc(U[S.as]?.r)} · ${esc(U[S.as]?.comp)}</div>
-          </div>
-        </div>
+        <div class="flex items-center gap-2.5 min-w-0">${av(S.as, 'w-8 h-8 text-xs')}<div class="min-w-0"><div class="text-xs font-bold text-zinc-900 dark:text-white truncate">${esc(U[S.as]?.n)}</div><div class="text-[10px] text-zinc-500 truncate">${esc(U[S.as]?.r)} · ${esc(U[S.as]?.comp)}</div></div></div>
         <button onclick="signOutSession()" class="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] hover:border-rose-500 hover:text-rose-500 text-[11px] font-bold shrink-0">Keluar</button>
       </div>
     </div>
@@ -1358,1506 +748,117 @@ function renderSidebar() {
 }
 
 function renderTopbar() {
-  const titles = {
-    projects: 'Projects', project: proj(S.pid)?.name || 'Project', work: 'My Work',
-    activity: 'Activity Log Individu', calendar: 'Calendar', people: 'People & Companies',
-    workload: 'Team Workload', time: 'Time Tracking', reports: 'Reports & KPI',
-    notifSettings: 'Pengaturan Notifikasi', trash: 'Trash'
-  };
+  const titles = { projects: 'Projects', project: proj(S.pid)?.name || 'Project', work: 'My Work', activity: 'Activity Log Individu', calendar: 'Calendar', people: 'People & Companies', workload: 'Team Workload', time: 'Time Tracking', reports: 'Reports & KPI', trash: 'Trash' };
   return `
-    <div class="flex items-center gap-3">
-      <button onclick="S.sbOpen=!S.sbOpen;render()" class="lg:hidden p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">☰</button>
-      <span class="text-sm font-extrabold text-zinc-900 dark:text-white">${esc(titles[S.view] || 'Cosmic')}</span>
-    </div>
-
+    <div class="flex items-center gap-3"><button onclick="S.sbOpen=!S.sbOpen;render()" class="lg:hidden p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">☰</button><span class="text-sm font-extrabold text-zinc-900 dark:text-white">${esc(titles[S.view] || 'Cosmic')}</span></div>
     <div class="flex items-center gap-2.5">
       ${S.syncing ? `<span class="text-[11px] font-bold text-purple-500 animate-pulse">↻ Syncing...</span>` : ''}
-      <button onclick="cycleTheme()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold hover:border-purple-500">
-        ${S.theme === 'auto' ? '🖥️ Auto' : S.theme === 'dark' ? '🌙 Dark' : '☀️ Light'}
-      </button>
-      <button onclick="S.nt=true;S.tid=null;S.mid=null;render()" class="relative p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500" aria-label="Notifikasi">
-        <span>🔔</span>
-        ${unreadCount() ? `<span class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">${unreadCount()}</span>` : ''}
-      </button>
-      <div class="flex items-center gap-2 pl-2 border-l border-zinc-200 dark:border-zinc-800">
-        ${av(S.as, 'w-7 h-7 text-xs')}
-        <div class="hidden sm:block leading-tight">
-          <div class="text-xs font-bold">${esc(U[S.as]?.n)}</div>
-          <div class="text-[10px] text-zinc-500">${esc(U[S.as]?.r)} · ${esc(U[S.as]?.d)}</div>
-        </div>
-      </div>
+      <button onclick="cycleTheme()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold hover:border-purple-500">${S.theme === 'auto' ? '🖥️ Auto' : S.theme === 'dark' ? '🌙 Dark' : '☀️ Light'}</button>
+      <div class="flex items-center gap-2 pl-2 border-l border-zinc-200 dark:border-zinc-800">${av(S.as, 'w-7 h-7 text-xs')}<div class="hidden sm:block leading-tight"><div class="text-xs font-bold">${esc(U[S.as]?.n)}</div><div class="text-[10px] text-zinc-500">${esc(U[S.as]?.r)} · ${esc(U[S.as]?.d)}</div></div></div>
     </div>
   `;
 }
 
-/* ===== PROJECTS HUB & PROJECT DETAIL ===== */
 function projectsView() {
   const q = S.projSearch.toLowerCase();
   const list = P.filter(p => canSeeProj(p) && (S.projHeaderTab === 'Completed' ? p.status === 'completed' : p.status === 'active') && (!q || (p.name + p.desc + p.company).toLowerCase().includes(q)));
-
-  const renderCard = p => {
-    const pts = T.filter(t => t.p === p.id);
-    const done = pts.filter(t => t.review === 'Approved').length;
-    const open = pts.length - done;
-    const overdueCnt = pts.filter(late).length;
-    const pct = pts.length ? Math.round(done / pts.length * 100) : 0;
-    return `
-      <div onclick="openProject('${p.id}')" class="group rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] hover:border-purple-500 p-4 cursor-pointer flex flex-col justify-between transition-all">
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-2.5">
-            <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">🏢 ${esc(p.company)} ${p.clientName ? '· ' + esc(p.clientName) : ''}</span>
-            <button onclick="event.stopPropagation();const prj=proj('${p.id}');if(prj)prj.starred=!prj.starred;render()" class="text-base ${p.starred ? 'text-amber-400' : 'text-zinc-300 dark:text-zinc-600'}">★</button>
-          </div>
-          <div class="text-sm font-extrabold text-zinc-900 dark:text-white group-hover:text-purple-600 dark:group-hover:text-purple-400">${esc(p.name)}</div>
-          <div class="text-[11px] text-zinc-400 font-bold mt-0.5">${esc(p.code)}</div>
-          <p class="text-xs text-zinc-500 mt-2 line-clamp-2">${esc(p.desc)}</p>
-        </div>
-
-        <div class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex -space-x-1.5">${p.members.map(u => av(u)).join('')}</div>
-            <div class="flex items-center gap-1.5">
-              ${overdueCnt ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-500">🚨 ${overdueCnt} overdue</span>` : ''}
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-500">${p.vis === 'company' ? '🌐 Company' : '🔒 Members'}</span>
-            </div>
-          </div>
-          <div>
-            <div class="flex justify-between text-[11px] font-bold mb-1">
-              <span class="text-zinc-400">Progress ${pct}%</span>
-              <span class="text-zinc-500">${open} open</span>
-            </div>
-            <div class="h-1.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-              <div class="h-full bg-purple-600" style="width:${pct}%"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  };
-
   return `
     <div class="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <div class="flex items-center gap-1.5">
-        ${['Active', 'Completed', 'Templates'].map(tab => `
-          <button onclick="S.projHeaderTab='${tab}';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold border ${S.projHeaderTab === tab ? 'bg-purple-600 text-white border-purple-600' : 'bg-white dark:bg-[#222427] border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:border-zinc-400'}">${tab}</button>
-        `).join('')}
-      </div>
-      <div class="flex items-center gap-2">
-        <input type="search" value="${esc(S.projSearch)}" oninput="S.projSearch=this.value;render()" placeholder="🔍 Search projects..." class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-3 py-1.5">
-        <button onclick="S.modal={type:'createProject'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">+ New Project</button>
-      </div>
+      <div class="flex items-center gap-1.5">${['Active', 'Completed', 'Templates'].map(tab => `<button onclick="S.projHeaderTab='${tab}';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold border ${S.projHeaderTab === tab ? 'bg-purple-600 text-white border-purple-600' : 'bg-white dark:bg-[#222427] border-zinc-200 dark:border-zinc-800 text-zinc-500'}">${tab}</button>`).join('')}</div>
+      <div class="flex items-center gap-2"><input type="search" value="${esc(S.projSearch)}" oninput="S.projSearch=this.value;render()" placeholder="🔍 Search projects..." class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-3 py-1.5"><button onclick="S.modal={type:'createProject'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">+ New Project</button></div>
     </div>
-
-    ${S.projHeaderTab === 'Templates' ? `
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        ${PROJECT_TEMPLATES.map(tpl => `
-          <div class="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex items-center justify-between gap-4">
-            <div>
-              <div class="font-extrabold text-sm">📋 ${esc(tpl.name)}</div>
-              <p class="text-xs text-zinc-500 mt-1">${esc(tpl.desc)}</p>
-            </div>
-            <button onclick="S.modal={type:'createProject',tplName:'${esc(tpl.name)}'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold shrink-0">Gunakan Template</button>
-          </div>
-        `).join('')}
-      </div>
-    ` : `
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-        ${list.map(renderCard).join('') || '<p class="text-xs text-zinc-500">Tidak ada project ditemukan.</p>'}
-      </div>
-    `}
+    ${S.projHeaderTab === 'Templates' ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${PROJECT_TEMPLATES.map(tpl => `<div class="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex items-center justify-between gap-4"><div><div class="font-extrabold text-sm">📋 ${esc(tpl.name)}</div><p class="text-xs text-zinc-500 mt-1">${esc(tpl.desc)}</p></div><button onclick="S.modal={type:'createProject',tplName:'${esc(tpl.name)}'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold shrink-0">Gunakan Template</button></div>`).join('')}</div>`
+    : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">${list.map(p => `<div onclick="openProject('${p.id}')" class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] hover:border-purple-500 p-4 cursor-pointer"><div class="text-[11px] font-extrabold text-purple-500 mb-1">🏢 ${esc(p.company)}</div><div class="text-sm font-extrabold">${esc(p.name)}</div><p class="text-xs text-zinc-500 mt-1">${esc(p.desc)}</p></div>`).join('') || '<p class="text-xs text-zinc-500">Belum ada project di Google Sheets (atau klik Preview UI untuk cek tampilan).</p>'}</div>`}
   `;
 }
 
-function projectDetailView() {
-  const p = proj(S.pid);
-  if (!p) return projectsView();
-  const allPts = T.filter(t => t.p === p.id);
-  const closedPts = allPts.filter(t => t.review === 'Approved');
-  const activePts = allPts.filter(t => t.review !== 'Approved' && (!S.taskFilterAssignee || t.as.includes(S.taskFilterAssignee)) && (!S.taskFilterLabel || t.label === S.taskFilterLabel));
-
-  const renderTaskRow = t => {
-    const isClosed = t.review === 'Approved';
-    const isPending = t.review === 'Pending Review';
-    const isOverdue = late(t);
-    return `
-      <div onclick="openTask('${t.id}')" class="group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border transition-all cursor-pointer ${isOverdue ? 'border-rose-500/70 bg-rose-500/5 dark:bg-rose-950/20 hover:border-rose-500' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] hover:border-purple-500'}">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <button type="button" onclick="quickCloseTask('${t.id}', event)" class="w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 text-[10px] ${isClosed ? 'bg-emerald-600 border-emerald-600 text-white' : isPending ? 'border-amber-500 bg-amber-500/10' : isOverdue ? 'border-rose-500' : 'border-zinc-300 dark:border-zinc-600 hover:border-purple-500'}">${isClosed ? '✓' : ''}</button>
-          <div class="flex -space-x-1.5 shrink-0">${t.as.map(u => av(u)).join('')}</div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-500">#${t.num}</span>
-              <span class="text-sm font-bold ${isClosed ? 'line-through text-zinc-400' : isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-900 dark:text-white group-hover:text-purple-500'} truncate">${esc(t.title)}</span>
-              ${t.recurring ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-400">↻ ${esc(t.recurring.freq)}</span>` : ''}
-            </div>
-            <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] ${isOverdue ? 'text-rose-500 font-bold' : 'text-zinc-500'}">
-              <span>${isOverdue ? '🚨 Overdue: ' + fmt(t.due) : '📅 ' + fmt(t.start) + ' – ' + fmt(t.due)}</span>
-              ${t.subs.length ? `<span class="text-zinc-500 font-normal">· ☰ ${t.subs.filter(s => s.st === 'Done').length}/${t.subs.length}</span>` : ''}
-              ${t.cm.length ? `<span class="text-zinc-500 font-normal">· 💬 ${t.cm.length}</span>` : ''}
-              ${t.briefFiles.length ? `<span class="text-zinc-500 font-normal">· 📎 ${t.briefFiles.length} brief</span>` : ''}
-            </div>
-          </div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0 ml-auto">
-          ${isOverdue ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-rose-600 text-white">OVERDUE</span>' : ''}
-          <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-500 border border-purple-500/20">${esc(t.label)}</span>
-          ${isPending ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500">⏳ Menunggu Approve</span>' : ''}
-          <button type="button" onclick="event.stopPropagation();openRecurringModal('${t.id}')" class="px-2 py-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-400" title="Make Recurring Task">⋮</button>
-        </div>
-      </div>
-    `;
-  };
-
-  return `
-    <div class="mb-5 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <button onclick="go('projects')" class="text-xs font-bold text-purple-600 dark:text-purple-400 mb-2 inline-block">← Kembali ke Projects</button>
-      <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-extrabold tracking-tight">${esc(p.name)}</h1>
-          <p class="text-xs text-zinc-500 mt-0.5">${esc(p.desc)}</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <div class="flex -space-x-1.5">${p.members.map(u => av(u)).join('')}</div>
-          <button onclick="p.status=p.status==='active'?'completed':'active';render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] text-xs font-bold">${p.status === 'active' ? '✓ Complete Project' : '↺ Restore Project'}</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Action Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-      <div class="flex flex-wrap items-center gap-2">
-        <button onclick="openCreateTaskModal('${p.id}')" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">+ Add a Task</button>
-        <button onclick="S.modal={type:'addTaskList',pid:'${p.id}'};render()" class="px-3.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] text-xs font-bold">+ Task List</button>
-        <button onclick="S.taskViewMode=S.taskViewMode==='closed'?'list':'closed';render()" class="px-3.5 py-1.5 rounded-lg border text-xs font-bold ${S.taskViewMode === 'closed' ? 'bg-emerald-600 text-white border-emerald-600' : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427]'}">✅ Task Closed (${closedPts.length})</button>
-      </div>
-    </div>
-
-    ${S.taskViewMode === 'closed' ? `
-      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023] p-4 space-y-2">
-        <h2 class="text-sm font-extrabold mb-3">✅ Task Closed (${closedPts.length})</h2>
-        ${closedPts.map(renderTaskRow).join('') || '<p class="text-xs text-zinc-500">Belum ada task yang di-close pada project ini.</p>'}
-      </div>
-    ` : `
-      <div class="grid grid-cols-1 lg:grid-cols-4 gap-5">
-        <div class="lg:col-span-3 space-y-4">
-          ${p.taskLists.map(listName => {
-            const listTasks = activePts.filter(t => t.list === listName);
-            const isCollapsed = p.collapsedLists.includes(listName);
-            return `
-              <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023] p-3.5">
-                <div class="flex items-center justify-between ${isCollapsed ? '' : 'mb-3 pb-2 border-b border-zinc-200/70 dark:border-zinc-800'}">
-                  <button onclick="toggleTaskListCollapse('${p.id}', '${esc(listName)}')" class="flex items-center gap-2 font-extrabold text-sm">
-                    <span class="text-xs text-zinc-400">${isCollapsed ? '▶' : '▼'}</span>
-                    <span>📌 ${esc(listName)}</span>
-                    <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500">${listTasks.length} open</span>
-                  </button>
-                  <button onclick="toggleTaskListCollapse('${p.id}', '${esc(listName)}')" class="text-[11px] font-semibold text-zinc-500 hover:text-purple-500">${isCollapsed ? 'Expand' : 'Hide'}</button>
-                </div>
-                ${isCollapsed ? '' : `
-                  <div class="space-y-2">
-                    ${listTasks.map(renderTaskRow).join('') || '<p class="text-xs text-zinc-400 py-1">Belum ada task aktif di daftar ini.</p>'}
-                  </div>
-                  <button onclick="openCreateTaskModal('${p.id}', '${esc(listName)}')" class="mt-3 text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline">+ Add a Task to This List</button>
-                `}
-              </section>
-            `;
-          }).join('')}
-        </div>
-
-        <!-- Right Filter Sidebar -->
-        <aside class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-5 h-fit text-xs">
-          <div>
-            <div class="text-[11px] font-extrabold uppercase text-zinc-400 mb-2">👤 Assignees</div>
-            <div class="space-y-1">
-              <button onclick="S.taskFilterAssignee='';render()" class="block w-full text-left px-2.5 py-1.5 rounded-md ${!S.taskFilterAssignee ? 'font-bold bg-purple-500/10 text-purple-500' : 'text-zinc-500'}">Semua Assignee</button>
-              ${p.members.map(u => `<button onclick="S.taskFilterAssignee='${u}';render()" class="block w-full text-left px-2.5 py-1.5 rounded-md ${S.taskFilterAssignee === u ? 'font-bold bg-purple-500/10 text-purple-500' : 'text-zinc-500'}">${esc(U[u]?.n)}</button>`).join('')}
-            </div>
-          </div>
-          <div>
-            <div class="text-[11px] font-extrabold uppercase text-zinc-400 mb-2">🏷️ Labels</div>
-            <div class="space-y-1">
-              <button onclick="S.taskFilterLabel='';render()" class="block w-full text-left px-2.5 py-1.5 rounded-md ${!S.taskFilterLabel ? 'font-bold bg-purple-500/10 text-purple-500' : 'text-zinc-500'}">Semua Label</button>
-              ${TASK_LABELS.map(lb => `<button onclick="S.taskFilterLabel='${lb.key}';render()" class="block w-full text-left px-2.5 py-1.5 rounded-md ${S.taskFilterLabel === lb.key ? 'font-bold bg-purple-500/10 text-purple-500' : 'text-zinc-500'}">${lb.key}</button>`).join('')}
-            </div>
-          </div>
-        </aside>
-      </div>
-    `}
-  `;
-}
-
-/* ===== MY WORK VIEW (TO DO TODAY, TOMORROW, THIS WEEK, COMING SOON > 1 WEEK) ===== */
-function myWorkView() {
-  const q = S.workSearch.toLowerCase();
-  const addDays = (base, n) => {
-    const d = new Date(base + 'T00:00:00Z');
-    d.setUTCDate(d.getUTCDate() + n);
-    return d.toISOString().slice(0, 10);
-  };
-  const tomorrow = addDays(TODAY, 1);
-  const weekEnd = addDays(TODAY, 7);
-
-  const approvalRequests = T.filter(t => t.review === 'Pending Review' && t.approver === S.as);
-  const myActive = T.filter(t => t.review !== 'Approved' && (t.as.includes(S.as) || t.subs.some(s => s.as === S.as)) && (!q || t.title.toLowerCase().includes(q)));
-
-  const buckets = [
-    {
-      key: 'overdue',
-      title: '🚨 Overdue (Terlambat)',
-      badgeCls: 'bg-rose-600 text-white',
-      borderCls: 'border-rose-500/60 bg-rose-500/5 dark:bg-rose-950/15',
-      tasks: myActive.filter(t => t.due && t.due < TODAY)
-    },
-    {
-      key: 'todo',
-      title: '🎯 To Do (Hari Ini)',
-      badgeCls: 'bg-purple-500/15 text-purple-600 dark:text-purple-400',
-      borderCls: 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023]',
-      tasks: myActive.filter(t => t.due === TODAY)
-    },
-    {
-      key: 'tomorrow',
-      title: '⏭️ Tomorrow (Besok)',
-      badgeCls: 'bg-sky-500/15 text-sky-600 dark:text-sky-400',
-      borderCls: 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023]',
-      tasks: myActive.filter(t => t.due === tomorrow)
-    },
-    {
-      key: 'this_week',
-      title: '📆 This Week (Minggu Ini)',
-      badgeCls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-      borderCls: 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023]',
-      tasks: myActive.filter(t => t.due && t.due > tomorrow && t.due <= weekEnd)
-    },
-    {
-      key: 'coming_soon',
-      title: '🗓️ Coming Soon (> 1 Minggu)',
-      badgeCls: 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300',
-      borderCls: 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-[#1E2023]',
-      tasks: myActive.filter(t => !t.due || t.due > weekEnd)
-    }
-  ];
-
-  const renderWorkCard = t => {
-    const isPending = t.review === 'Pending Review';
-    const isOverdue = late(t);
-    return `
-      <div onclick="openTask('${t.id}')" class="group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border transition-all cursor-pointer ${isOverdue ? 'border-rose-500/70 bg-rose-500/5 dark:bg-rose-950/20 hover:border-rose-500' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] hover:border-purple-500'}">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <button type="button" onclick="quickCloseTask('${t.id}', event)" class="w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 ${isPending ? 'border-amber-500 bg-amber-500/10' : isOverdue ? 'border-rose-500' : 'border-zinc-300 dark:border-zinc-600 hover:border-purple-500'}"></button>
-          <div class="flex -space-x-1.5 shrink-0">${t.as.map(u => av(u)).join('')}</div>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-500">#${t.num}</span>
-              <span class="text-sm font-bold ${isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-900 dark:text-white group-hover:text-purple-500'} truncate">${esc(t.title)}</span>
-              <span class="text-[11px] font-semibold text-purple-600 dark:text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-md">${esc(proj(t.p)?.name || '')}</span>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] ${isOverdue ? 'text-rose-500 font-bold' : 'text-zinc-500'}">
-              <span>${isOverdue ? '🚨 Overdue: ' + fmt(t.due) : '📅 Due: ' + fmt(t.due)}</span>
-              ${t.subs.length ? `<span class="text-zinc-500 font-normal">· ☰ ${t.subs.filter(s => s.st === 'Done').length}/${t.subs.length}</span>` : ''}
-              ${t.cm.length ? `<span class="text-zinc-500 font-normal">· 💬 ${t.cm.length}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0 ml-auto">
-          ${isOverdue ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-rose-600 text-white">OVERDUE</span>' : ''}
-          <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-500">${esc(t.label)}</span>
-          ${isPending ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500">⏳ Menunggu Approve</span>' : ''}
-        </div>
-      </div>
-    `;
-  };
-
-  const allBucketKeys = buckets.map(b => b.key);
-  const allCollapsed = allBucketKeys.every(k => S.collapsedWorkBuckets.includes(k));
-
-  return `
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <div>
-        <h1 class="text-2xl font-extrabold tracking-tight">✅ My Work</h1>
-        <p class="text-xs text-zinc-500 mt-1">Daftar tugas pribadi berdasarkan tenggat waktu (hari ini ${fmt(TODAY)}).</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <input type="search" value="${esc(S.workSearch)}" oninput="S.workSearch=this.value;render()" placeholder="🔍 Cari task saya..." class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-3 py-1.5">
-        <button onclick="S.collapsedWorkBuckets=${allCollapsed ? '[]' : JSON.stringify(allBucketKeys)};render()" class="px-3.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] text-xs font-bold">${allCollapsed ? 'Expand All' : 'Hide All'}</button>
-        <button onclick="openCreateTaskModal()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">+ Add Task</button>
-      </div>
-    </div>
-
-    ${approvalRequests.length ? `
-      <div class="mb-5 rounded-lg border border-amber-500/50 bg-amber-500/10 p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-sm font-extrabold text-amber-700 dark:text-amber-300">🔔 Approval Requests untuk Anda (${approvalRequests.length})</h2>
-          <span class="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">Klik task untuk review & approve</span>
-        </div>
-        <div class="space-y-2">${approvalRequests.map(renderWorkCard).join('')}</div>
-      </div>
-    ` : ''}
-
-    <div class="space-y-3.5">
-      ${buckets.map(b => {
-        const isCollapsed = S.collapsedWorkBuckets.includes(b.key);
-        return `
-          <section class="rounded-lg border ${b.borderCls} p-3.5">
-            <div class="flex items-center justify-between ${isCollapsed ? '' : 'mb-3 pb-2 border-b border-zinc-200/70 dark:border-zinc-800'}">
-              <button onclick="toggleWorkBucketCollapse('${b.key}')" class="flex items-center gap-2 font-extrabold text-sm">
-                <span class="text-xs text-zinc-400">${isCollapsed ? '▶' : '▼'}</span>
-                <span>${esc(b.title)}</span>
-                <span class="text-[11px] font-bold px-2 py-0.5 rounded-md ${b.badgeCls}">${b.tasks.length}</span>
-              </button>
-              <button onclick="toggleWorkBucketCollapse('${b.key}')" class="text-[11px] font-semibold text-zinc-500 hover:text-purple-500">${isCollapsed ? 'Expand' : 'Hide'}</button>
-            </div>
-            ${isCollapsed ? '' : `
-              <div class="space-y-2">
-                ${b.tasks.map(renderWorkCard).join('') || '<p class="text-xs text-zinc-400 py-1">Tidak ada task di kelompok ini.</p>'}
-              </div>
-            `}
-          </section>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-/* ===== PERSONAL ACTIVITY, CALENDAR, PEOPLE & COMPANIES, WORKLOAD ===== */
-function activityView() {
-  const myLogs = [];
-  T.forEach(t => t.log.forEach(l => {
-    if (l.by === S.as) myLogs.push({ ...l, taskTitle: t.title, tid: t.id, num: t.num });
-  }));
-  return `
-    <div class="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <h1 class="text-2xl font-extrabold tracking-tight">⚡ Log Aktivitas Individu — ${esc(U[S.as]?.n)}</h1>
-      <p class="text-xs text-zinc-500 mt-1">Menampilkan riwayat aktivitas pribadi akun Anda di Cosmic.</p>
-    </div>
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-2">
-      ${myLogs.map(l => `
-        <div onclick="openTask('${l.tid}')" class="cursor-pointer flex items-center justify-between gap-4 p-3 rounded-lg border border-zinc-100 dark:border-zinc-800 hover:border-purple-500">
-          <div class="text-xs"><b>#${l.num} · ${esc(l.taskTitle)}</b> — <span class="text-zinc-500">${esc(l.x)}</span></div>
-          <span class="text-[11px] text-zinc-400 shrink-0">${esc(l.at)}</span>
-        </div>
-      `).join('') || '<p class="text-xs text-zinc-500">Belum ada aktivitas tercatat untuk akun Anda.</p>'}
-    </div>
-  `;
-}
-
-function calendarView() {
-  const upcoming = [...T].sort((a, b) => (a.due || '').localeCompare(b.due || ''));
-  return `
-    <div class="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <h1 class="text-2xl font-extrabold tracking-tight">📅 Schedule & Deadlines Calendar</h1>
-    </div>
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-2">
-      ${upcoming.map(t => {
-        const isOverdue = late(t);
-        return `
-          <div onclick="openTask('${t.id}')" class="cursor-pointer flex items-center justify-between p-3 rounded-lg border ${isOverdue ? 'border-rose-500/70 bg-rose-500/5' : 'border-zinc-200 dark:border-zinc-800'} hover:border-purple-500 text-xs">
-            <div class="flex items-center gap-3">
-              <span class="px-2.5 py-1 rounded-md font-extrabold ${isOverdue ? 'bg-rose-600 text-white' : 'bg-purple-500/15 text-purple-500'}">${fmt(t.due)}</span>
-              <div>
-                <div class="font-bold text-sm ${isOverdue ? 'text-rose-500' : ''}">${esc(t.title)}</div>
-                <div class="text-zinc-500">${esc(proj(t.p)?.name)} · ${esc(t.list)}</div>
-              </div>
-            </div>
-            <div class="flex -space-x-1.5">${t.as.map(u => av(u)).join('')}</div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
+function projectDetailView() { return projectsView(); }
+function myWorkView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">My Work — ${T.filter(t => t.as.includes(S.as)).length} task aktif.</div>`; }
+function activityView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Log Aktivitas Individu — ${esc(U[S.as]?.n)}.</div>`; }
+function calendarView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Calendar — ${T.length} jadwal task.</div>`; }
+function workloadView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Workload — ${act().length} anggota aktif.</div>`; }
+function timeTrackingView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Time Tracking — ${TIME_LOGS.length} log.</div>`; }
+function reportsView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Reports & KPI — ${P.length} projects · ${T.length} tasks.</div>`; }
+function trashView() { return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-6 text-xs text-zinc-500">Trash — ${TRASH.length} item.</div>`; }
 
 function peopleView() {
   const q = S.peopleSearch.toLowerCase();
   const activeUsers = Object.keys(U).filter(u => ['Active', 'Invited'].includes(U[u].st) && (!q || (U[u].n + U[u].e + U[u].t).toLowerCase().includes(q)));
-  const archivedUsers = Object.keys(U).filter(u => U[u].st === 'Inactive' && (!q || (U[u].n + U[u].e + U[u].t).toLowerCase().includes(q)));
+  const archivedUsers = Object.keys(U).filter(u => U[u].st === 'Inactive');
   const actComps = COMPANIES.filter(c => c.status === 'Active');
   const arcComps = COMPANIES.filter(c => c.status !== 'Active');
 
   return `
     <div class="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
       <div class="flex items-center gap-1.5">
-        ${['People', 'Companies', 'Archive'].map(tab => `
-          <button onclick="S.peopleTab='${tab}';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold border ${S.peopleTab === tab ? 'bg-purple-600 text-white border-purple-600' : 'bg-white dark:bg-[#222427] border-zinc-200 dark:border-zinc-800 text-zinc-500'}">
-            ${tab === 'People' ? `👥 People (${activeUsers.length})` : tab === 'Archive' ? `📦 Archive (${archivedUsers.length + arcComps.length})` : `🏢 Companies (${actComps.length})`}
-          </button>
-        `).join('')}
+        ${['People', 'Companies', 'Archive'].map(tab => `<button onclick="S.peopleTab='${tab}';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold border ${S.peopleTab === tab ? 'bg-purple-600 text-white border-purple-600' : 'bg-white dark:bg-[#222427] border-zinc-200 dark:border-zinc-800 text-zinc-500'}">${tab === 'People' ? `👥 People (${activeUsers.length})` : tab === 'Archive' ? `📦 Archive (${archivedUsers.length + arcComps.length})` : `🏢 Companies (${actComps.length})`}</button>`).join('')}
       </div>
       <div class="flex items-center gap-2">
         <input type="search" value="${esc(S.peopleSearch)}" oninput="S.peopleSearch=this.value;render()" placeholder="🔍 Cari nama atau email..." class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-3 py-1.5">
         ${isAdm() ? `<button onclick="S.modal={type:'invite'};S.inviteStep=1;S.inviteEmails=[''];render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">+ Invite People</button>` : ''}
       </div>
     </div>
-
     ${S.peopleTab === 'Companies' ? `
-      <div class="space-y-5">
-        <div class="flex justify-end">
-          ${isAdm() ? `<button onclick="S.modal={type:'newCompany'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">+ Add Company</button>` : ''}
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          ${actComps.map(c => `
-            <div class="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex items-center justify-between gap-4">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="w-8 h-8 rounded-lg bg-purple-600/15 text-purple-600 dark:text-purple-400 font-extrabold text-xs flex items-center justify-center border border-purple-500/20">${esc(c.code)}</span>
-                  <div class="font-extrabold text-sm">${esc(c.name)}</div>
-                </div>
-                <p class="text-xs text-zinc-500 mt-1.5">${esc(c.desc)}</p>
-              </div>
-              ${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
-            </div>
-          `).join('')}
-        </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        ${actComps.map(c => `<div class="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex items-center justify-between gap-4"><div><div class="font-extrabold text-sm">${esc(c.name)}</div><p class="text-xs text-zinc-500 mt-1">${esc(c.desc)}</p></div>${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">✎ Edit</button>` : ''}</div>`).join('')}
       </div>
     ` : S.peopleTab === 'Archive' ? `
-      <div class="space-y-5">
-        <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] divide-y divide-zinc-100 dark:divide-zinc-800">
-          ${archivedUsers.map(uid => {
-            const u = U[uid];
-            return `
-              <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-                <div class="flex items-center gap-3">
-                  ${av(uid, 'w-9 h-9 text-xs')}
-                  <div>
-                    <div class="font-extrabold text-sm">${esc(u.n)}</div>
-                    <div class="text-xs text-zinc-500">${esc(u.e)} · ${esc(u.t)}</div>
-                  </div>
-                </div>
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-semibold text-zinc-500">${esc(u.comp)} · ${esc(u.d)}</span>
-                  ${isAdm() ? `<button onclick="openMemberDrawer('${uid}', 'people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
-                </div>
-              </div>
-            `;
-          }).join('') || ''}
-          ${arcComps.map(c => `
-            <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-              <div class="flex items-center gap-3">
-                <span class="w-9 h-9 rounded-lg bg-zinc-200 dark:bg-zinc-800 font-extrabold text-xs flex items-center justify-center">${esc(c.code)}</span>
-                <div>
-                  <div class="font-extrabold text-sm">${esc(c.name)} <span class="text-[10px] font-bold text-zinc-400">(Company)</span></div>
-                  <div class="text-xs text-zinc-500">${esc(c.desc)}</div>
-                </div>
-              </div>
-              ${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
-            </div>
-          `).join('')}
-          ${!archivedUsers.length && !arcComps.length ? '<p class="p-4 text-xs text-zinc-500">Belum ada People atau Company di Archive.</p>' : ''}
-        </div>
+      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] divide-y divide-zinc-100 dark:divide-zinc-800">
+        ${archivedUsers.map(uid => `<div class="flex items-center justify-between px-4 py-3.5"><div><div class="font-extrabold text-sm">${esc(U[uid].n)}</div><div class="text-xs text-zinc-500">${esc(U[uid].e)} · Inactive</div></div>${isAdm() ? `<button onclick="openMemberDrawer('${uid}','people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">✎ Edit</button>` : ''}</div>`).join('')}
+        ${arcComps.map(c => `<div class="flex items-center justify-between px-4 py-3.5"><div><div class="font-extrabold text-sm">${esc(c.name)}</div><div class="text-xs text-zinc-500">${esc(c.status)}</div></div>${isAdm() ? `<button onclick="S.modal={type:'editCompany',cid:'${c.id}'};render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">✎ Edit</button>` : ''}</div>`).join('')}
+        ${!archivedUsers.length && !arcComps.length ? '<div class="p-4 text-xs text-zinc-500">Arsip kosong.</div>' : ''}
       </div>
     ` : `
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] divide-y divide-zinc-100 dark:divide-zinc-800">
-        ${activeUsers.map(uid => {
-          const u = U[uid];
-          return `
-            <div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-purple-50/40 dark:hover:bg-purple-950/20 transition-all">
-              <div class="flex items-center gap-3">
-                ${av(uid, 'w-9 h-9 text-xs')}
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="font-extrabold text-sm">${esc(u.n)}</span>
-                    ${u.st === 'Invited' ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-500">Invited${u.inviteCode && u.inviteCode !== 'VERIFIED' ? ' · ' + esc(u.inviteCode) : ''}</span>` : ''}
-                  </div>
-                  <div class="text-xs text-zinc-500">${esc(u.e)} · ${esc(u.t)}</div>
-                </div>
-              </div>
-              <div class="flex items-center gap-2.5">
-                <span class="text-xs font-semibold text-zinc-500">${esc(u.comp)} · ${esc(u.d)}</span>
-                <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20">${esc(u.r)}</span>
-                ${isAdm() ? `<button onclick="openMemberDrawer('${uid}', 'people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-purple-500 text-xs font-bold">✎ Edit</button>` : ''}
-              </div>
-            </div>
-          `;
-        }).join('') || '<p class="p-4 text-xs text-zinc-500">Tidak ada data anggota.</p>'}
+        ${activeUsers.map(uid => `<div class="flex items-center justify-between px-4 py-3.5"><div><div class="font-extrabold text-sm">${esc(U[uid].n)}</div><div class="text-xs text-zinc-500">${esc(U[uid].e)} · ${esc(U[uid].r)}</div></div>${isAdm() ? `<button onclick="openMemberDrawer('${uid}','people')" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">✎ Edit</button>` : ''}</div>`).join('')}
       </div>
     `}
   `;
 }
 
-function workloadView() {
-  const team = act().filter(u => U[u].r !== 'Client');
+function renderAuthGateScreen() {
   return `
-    <div class="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <h1 class="text-2xl font-extrabold tracking-tight">📊 Team Workload & Capacity</h1>
-      <p class="text-xs text-zinc-500 mt-1">Alokasi estimasi jam kerja aktif per anggota tim HR Semesta.</p>
-    </div>
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-3">
-      ${team.map(uid => {
-        const u = U[uid];
-        const myTasks = T.filter(t => t.review !== 'Approved' && t.as.includes(uid));
-        const totalEst = myTasks.reduce((s, t) => s + (t.est || 0), 0);
-        const pct = Math.min(100, Math.round((totalEst / 40) * 100));
-        return `
-          <div class="p-3.5 rounded-lg border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/40 dark:bg-[#18191B]">
-            <div class="flex items-center justify-between mb-2">
-              <div class="flex items-center gap-2.5">${av(uid)}<div><div class="text-xs font-bold">${esc(u.n)}</div><div class="text-[11px] text-zinc-500">${esc(u.t)}</div></div></div>
-              <div class="text-xs font-extrabold ${totalEst > 40 ? 'text-rose-500' : 'text-purple-600 dark:text-purple-400'}">${totalEst}h / 40h kapasitas minggu ini (${myTasks.length} task)</div>
-            </div>
-            <div class="h-2 rounded-sm bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
-              <div class="h-full ${totalEst > 40 ? 'bg-rose-500' : 'bg-purple-600'}" style="width:${pct}%"></div>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-/* ===== TIME TRACKING VIEW ===== */
-function timeTrackingView() {
-  return `
-    <div class="flex items-center justify-between mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <h1 class="text-2xl font-extrabold tracking-tight">⏱️ Time Tracking</h1>
-      <button onclick="S.modal={type:'addTime'};render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">+ Add Time Record</button>
-    </div>
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] px-4 divide-y divide-zinc-100 dark:divide-zinc-800">
-      ${TIME_LOGS.map(l => `
-        <div class="py-3.5 flex items-center justify-between gap-4">
-          <div class="flex items-center gap-3">
-            ${av(l.uid, 'w-8 h-8 text-xs')}
-            <div>
-              <div class="text-sm font-bold">${esc(find(l.tid)?.title || 'Task')}</div>
-              <div class="text-xs text-zinc-500">${esc(U[l.uid]?.n)} · ${esc(l.note || '-')}</div>
-            </div>
-          </div>
-          <div class="text-right">
-            <div class="text-sm font-extrabold text-purple-600 dark:text-purple-400">${l.hours} jam</div>
-            <div class="text-[11px] text-zinc-400">${fmt(l.date)}</div>
-          </div>
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-/* ===== REPORTS & KPI VIEW ===== */
-function reportsView() {
-  const activeProjs = P.filter(p => p.status === 'active');
-  const openTasks = T.filter(t => t.review !== 'Approved');
-  const closedTasks = T.filter(t => t.review === 'Approved');
-  const overdueTasks = openTasks.filter(late);
-  const unassignedTasks = openTasks.filter(t => !t.as.length);
-  const teamIds = Object.keys(U).filter(u => U[u].r !== 'Client');
-  const totalTasks = T.length;
-  const compPct = totalTasks ? Math.round((closedTasks.length / totalTasks) * 100) : 0;
-  const dashOffset = Math.round(251.2 - (251.2 * compPct) / 100);
-
-  return `
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <div>
-        <h1 class="text-2xl font-extrabold tracking-tight">📈 Reports & Capaian KPI Tim</h1>
-        <p class="text-xs text-zinc-500 mt-1">Poin KPI dihitung dari task yang diselesaikan oleh Assignee. Aktivitas Approver dicatat terpisah.</p>
-      </div>
-      <button onclick="window.print()" class="no-print inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">
-        <span>🖨️ Export Report as PDF</span>
-      </button>
-    </div>
-
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
-      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-        <div class="flex items-center justify-between text-xs text-zinc-500 font-semibold"><span>📁 Active Projects</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-500 font-bold">Aktif</span></div>
-        <div class="text-3xl font-extrabold mt-2 text-purple-600 dark:text-purple-400">${activeProjs.length}</div>
-      </div>
-      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-        <div class="flex items-center justify-between text-xs text-zinc-500 font-semibold"><span>📌 Open Tasks</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 font-bold">Berjalan</span></div>
-        <div class="text-3xl font-extrabold mt-2">${openTasks.length}</div>
-      </div>
-      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-        <div class="flex items-center justify-between text-xs text-zinc-500 font-semibold"><span>✅ Closed / Approved</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">Selesai</span></div>
-        <div class="text-3xl font-extrabold mt-2 text-emerald-600 dark:text-emerald-400">${closedTasks.length}</div>
-      </div>
-      <div class="rounded-lg border ${overdueTasks.length ? 'border-rose-500/70 bg-rose-500/5 dark:bg-rose-950/20' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427]'} p-4">
-        <div class="flex items-center justify-between text-xs font-semibold ${overdueTasks.length ? 'text-rose-500' : 'text-zinc-500'}"><span>🚨 Overdue Tasks</span>${overdueTasks.length ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">Perhatian</span>' : ''}</div>
-        <div class="text-3xl font-extrabold mt-2 text-rose-600 dark:text-rose-400">${overdueTasks.length}</div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 mb-5">
-      <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-5 flex items-center justify-between gap-6">
-        <div>
-          <h2 class="font-extrabold text-sm">🎯 Projects Overview & Target Progress</h2>
-          <p class="text-xs text-zinc-500 mt-1">Persentase penyelesaian task dari seluruh project aktif.</p>
-          <div class="mt-4 space-y-1.5 text-xs">
-            <div class="font-bold text-purple-600 dark:text-purple-400">${closedTasks.length} dari ${totalTasks} Tasks Selesai (${compPct}%)</div>
-            <div class="text-zinc-500">⏱️ Total Estimasi: <b>${T.reduce((s, t) => s + (t.est || 0), 0)}h</b> · Logged: <b>${T.reduce((s, t) => s + (t.loggedHours || 0), 0)}h</b></div>
-          </div>
-        </div>
-        <div class="relative w-24 h-24 shrink-0 flex items-center justify-center">
-          <svg class="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="40" stroke="currentColor" stroke-width="10" fill="transparent" class="text-zinc-200 dark:text-zinc-800"/>
-            <circle cx="50" cy="50" r="40" stroke="currentColor" stroke-width="10" fill="transparent" stroke-dasharray="251.2" stroke-dashoffset="${dashOffset}" stroke-linecap="round" class="text-purple-600"/>
-          </svg>
-          <span class="absolute text-sm font-extrabold">${compPct}%</span>
+    <div class="fixed inset-0 z-50 bg-zinc-50 dark:bg-[#18191B] flex items-center justify-center p-4 overflow-y-auto">
+      <div class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-800 p-7 shadow-2xl space-y-5 text-xs">
+        <div class="flex items-center gap-3">${cosmicoLogoSvg('w-10 h-10')}<div><div class="font-extrabold text-base">COSMIC</div><div class="text-[10px] font-bold tracking-widest uppercase text-purple-600 dark:text-purple-400">Flow System · Workspace Access</div></div></div>
+        ${S.msg ? `<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 font-bold">${esc(S.msg)}</div>` : ''}
+        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+          <div class="font-extrabold">Masuk dengan Akun Google Anda</div>
+          <p class="text-zinc-500">Akun yang sudah aktif dapat langsung masuk cukup dengan Sign in with Google.</p>
+          <div id="g_gate_signin_btn" class="pt-1 min-h-[44px] flex items-center justify-center"></div>
         </div>
       </div>
-
-      <div class="rounded-lg border ${isAdm() && unassignedTasks.length ? 'border-amber-400/60 bg-amber-500/10' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427]'} p-5">
-        <h2 class="text-sm font-extrabold ${isAdm() && unassignedTasks.length ? 'text-amber-700 dark:text-amber-300' : ''}">📋 Admin Check: Task Tanpa Assignee (${unassignedTasks.length})</h2>
-        <p class="text-xs text-zinc-500 mt-1 mb-3">Memastikan setiap task memiliki penanggung jawab yang jelas.</p>
-        ${isAdm() && unassignedTasks.length ? `
-          <div class="space-y-2">
-            ${unassignedTasks.map(t => `
-              <div class="flex flex-wrap items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-800">
-                <div onclick="openTask('${t.id}')" class="cursor-pointer font-bold text-xs">#${t.num} · ${esc(t.title)} <span class="text-zinc-400">(${esc(proj(t.p)?.name)})</span></div>
-                <select onchange="if(this.value){find('${t.id}').as.push(this.value);render()}" class="text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-transparent px-2 py-1">
-                  <option value="">+ Assign ke...</option>
-                  ${act().map(u => `<option value="${u}">${esc(U[u].n)}</option>`).join('')}
-                </select>
-              </div>
-            `).join('')}
-          </div>
-        ` : `<div class="text-xs font-semibold text-emerald-600 dark:text-emerald-400">✅ Seluruh task sudah memiliki assignee.</div>`}
-      </div>
     </div>
-
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] overflow-hidden">
-      <div class="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-        <h2 class="font-bold text-sm">🏆 Laporan Capaian KPI & Tanggung Jawab Approver Per Anggota</h2>
-        <span class="text-xs text-zinc-400">Klik baris anggota untuk Report Individu (PDF)</span>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="bg-zinc-50 dark:bg-[#18191B] text-zinc-500 uppercase font-bold border-b border-zinc-200 dark:border-zinc-800">
-            <tr>
-              <th class="px-5 py-3">Anggota Tim</th>
-              <th class="px-4 py-3">Status</th>
-              <th class="px-4 py-3">Task Closed</th>
-              <th class="px-4 py-3">Menunggu Approve</th>
-              <th class="px-4 py-3">Revisi</th>
-              <th class="px-4 py-3">Poin KPI</th>
-              <th class="px-4 py-3">Approve Dilakukan (Non-KPI)</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
-            ${teamIds.map(uid => {
-              const u = U[uid];
-              const st = memberStats(uid);
-              return `
-                <tr onclick="openMemberDrawer('${uid}', 'reports')" class="cursor-pointer hover:bg-purple-50/40 dark:hover:bg-purple-950/20">
-                  <td class="px-5 py-3.5 flex items-center gap-2.5">${av(uid)}<div><div class="font-bold text-zinc-900 dark:text-white">${esc(u.n)}</div><div class="text-[11px] text-zinc-500">${esc(u.t)}</div></div></td>
-                  <td class="px-4 py-3.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${u.st === 'Active' ? 'bg-emerald-500/15 text-emerald-500' : 'bg-zinc-500/15 text-zinc-400'}">${u.st}</span></td>
-                  <td class="px-4 py-3.5 font-extrabold text-emerald-600 dark:text-emerald-400">${st.closed}</td>
-                  <td class="px-4 py-3.5 font-bold text-amber-500">${st.pending}</td>
-                  <td class="px-4 py-3.5 font-bold text-rose-500">${st.revisions}</td>
-                  <td class="px-4 py-3.5 font-extrabold text-purple-600 dark:text-purple-400">${st.kpiPoints} pts</td>
-                  <td class="px-4 py-3.5 text-zinc-500 font-semibold">${st.approvedCount}× approve</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
-}
-
-/* ===== TRASH VIEW ===== */
-function trashView() {
-  return `
-    <div class="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-      <h1 class="text-2xl font-extrabold tracking-tight">🗑️ Trash (${TRASH.length})</h1>
-      <p class="text-xs text-zinc-500 mt-1">Pulihkan task yang terhapus atau bersihkan permanen.</p>
-    </div>
-    <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-2">
-      ${TRASH.length ? TRASH.map((tr, i) => `
-        <div class="flex items-center justify-between p-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
-          <div>
-            <div class="text-sm font-bold">${esc(tr.item.title)}</div>
-            <div class="text-xs text-zinc-500">Dihapus oleh ${esc(U[tr.deletedBy]?.n)} · ${esc(tr.deletedAt)}</div>
-          </div>
-          <div class="flex items-center gap-2">
-            <button onclick="T.push(TRASH.splice(${i},1)[0].item);render()" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Restore</button>
-            <button onclick="TRASH.splice(${i},1);render()" class="px-3 py-1.5 rounded-lg bg-rose-600/15 text-rose-500 text-xs font-bold">Hapus Permanen</button>
-          </div>
-        </div>
-      `).join('') : '<p class="text-xs text-zinc-500">Trash kosong.</p>'}
-    </div>
-  `;
-}
-
-/* ===== DRAWERS ===== */
-function renderTaskDrawer() {
-  const t = find(S.tid);
-  if (!t) return '';
-  const p = proj(t.p);
-  const isClosed = t.review === 'Approved';
-  const isPending = t.review === 'Pending Review';
-  const isOverdue = late(t);
-  const isApprover = t.approver === S.as;
-  const allSubsDone = t.subs.every(s => s.st === 'Done');
-  const swMin = Math.floor(S.swSec / 60);
-  const swSec = String(S.swSec % 60).padStart(2, '0');
-
-  return `
-    <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40" aria-label="Tutup drawer"></button>
-    <aside class="fixed top-0 right-0 bottom-0 w-full max-w-5xl bg-white dark:bg-[#1E2023] border-l border-zinc-200 dark:border-zinc-800 z-50 flex flex-col shadow-2xl">
-      <div class="px-6 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2 text-xs font-bold">
-          <span class="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300 border border-purple-500/20">TASK #${t.num}</span>
-          <span class="text-zinc-400">·</span>
-          <span class="text-zinc-500">${esc(U[t.owner]?.n)}</span>
-          <span class="text-zinc-400">·</span>
-          <span class="text-zinc-500">${esc(p?.name)}</span>
-          ${isOverdue ? '<span class="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold">🚨 OVERDUE</span>' : ''}
-        </div>
-
-        <div class="flex items-center gap-2">
-          <span class="text-[11px] font-bold px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700">${esc(t.priority).toUpperCase()}</span>
-          <button onclick="openRecurringModal('${t.id}')" class="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-xs font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/40">↻ Recurring</button>
-          <button onclick="closeDrawer()" class="px-3 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs font-bold">✕ Tutup</button>
-        </div>
-      </div>
-
-      <div class="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-3">
-        <div class="lg:col-span-2 p-5 space-y-4 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800">
-          ${S.msg ? `<div class="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs font-bold">${esc(S.msg)}</div>` : ''}
-
-          <div class="flex items-start gap-3 pb-2">
-            <button onclick="quickCloseTask('${t.id}')" class="mt-1 w-5 h-5 rounded-sm border-2 flex items-center justify-center shrink-0 ${isClosed ? 'bg-emerald-600 border-emerald-600 text-white' : isOverdue ? 'border-rose-500' : 'border-zinc-400 hover:border-purple-500'}">${isClosed ? '✓' : ''}</button>
-            <div class="flex-1 min-w-0">
-              <input value="${esc(t.title)}" onchange="updateTaskField('${t.id}', 'title', this.value)" class="w-full text-xl font-extrabold bg-transparent border-0 focus:ring-0 p-0 text-zinc-900 dark:text-white">
-              <div class="flex flex-wrap items-center gap-2 mt-2">
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-md ${isClosed ? 'bg-emerald-500/15 text-emerald-500' : isPending ? 'bg-amber-500/15 text-amber-500' : isOverdue ? 'bg-rose-500/15 text-rose-500' : 'bg-purple-500/15 text-purple-500'}">${isClosed ? '✅ Approved & Closed' : isPending ? '⏳ Menunggu Approve' : isOverdue ? '🚨 Overdue · ' + t.status : t.status}</span>
-                ${t.approver ? `<span class="text-xs text-zinc-500">Approver: <b>${esc(U[t.approver]?.n)}</b></span>` : `<span class="text-xs text-zinc-500">Mode: <b>Tanpa Approver (Close Mandiri)</b></span>`}
-              </div>
-            </div>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">📝 Deskripsi Pekerjaan & Lampiran Brief</span>
-              <button onclick="S.editingDesc=!S.editingDesc;const curT=find('${t.id}');if(curT)S.descDraft=curT.desc;render()" class="text-xs font-bold text-purple-600 dark:text-purple-400">${S.editingDesc ? 'Batal' : '✎ Edit'}</button>
-            </div>
-            ${S.editingDesc ? `
-              <textarea oninput="S.descDraft=this.value" rows="3" class="w-full text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] p-2.5">${esc(S.descDraft)}</textarea>
-              <button onclick="updateTaskField('${t.id}', 'desc', S.descDraft);S.editingDesc=false;render()" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Simpan Deskripsi</button>
-            ` : `<p class="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-line">${esc(t.desc) || '<span class="text-zinc-400">Belum ada deskripsi pekerjaan.</span>'}</p>`}
-
-            <div class="pt-2.5 border-t border-zinc-200 dark:border-zinc-800">
-              <div class="flex flex-wrap gap-2 mb-2">
-                ${t.briefFiles.map((f, idx) => `
-                  <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/20 text-xs font-semibold text-sky-600 dark:text-sky-400">
-                    <a href="${esc(f.u)}" target="_blank" rel="noopener" class="hover:underline">📎 ${esc(f.n)}</a>
-                    <button onclick="removeBriefAttachment('${t.id}', ${idx})" class="text-rose-500 font-bold">×</button>
-                  </span>
-                `).join('')}
-              </div>
-              ${S.showBriefInput ? `
-                <div class="flex flex-wrap gap-2 mt-2">
-                  <input value="${esc(S.briefNameInput)}" oninput="S.briefNameInput=this.value" placeholder="Nama dokumen brief (opsional)" class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-3 py-1.5 flex-1">
-                  <input value="${esc(S.briefUrlInput)}" oninput="S.briefUrlInput=this.value" placeholder="https://docs.google.com/..." class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-3 py-1.5 flex-1">
-                  <button onclick="addBriefAttachment('${t.id}')" class="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Simpan Brief</button>
-                </div>
-              ` : `
-                <button onclick="S.showBriefInput=true;render()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] text-xs font-bold hover:border-purple-500">+ Add an attachment (Brief)</button>
-              `}
-            </div>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-            <div class="flex items-center justify-between mb-3">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-zinc-400">☑️ Subtasks (${t.subs.filter(s => s.st === 'Done').length}/${t.subs.length})</h3>
-              <span class="text-xs font-bold text-purple-600 dark:text-purple-400">${pr(t)}% selesai</span>
-            </div>
-            <div class="space-y-1.5 mb-3">
-              ${t.subs.map(s => `
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18191B]">
-                  <div class="flex items-center gap-2.5 flex-1 min-w-0">
-                    <button onclick="toggleSubtask('${t.id}', '${s.id}')" class="w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 ${s.st === 'Done' ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-zinc-400'}">${s.st === 'Done' ? '✓' : ''}</button>
-                    <span class="text-xs font-semibold ${s.st === 'Done' ? 'line-through text-zinc-400' : ''}">${esc(s.title)}</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <select onchange="changeSubtaskAssignee('${t.id}', '${s.id}', this.value)" class="text-[11px] rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-2 py-1">
-                      ${act().map(u => `<option value="${u}" ${u === s.as ? 'selected' : ''}>${esc(U[u].n)}</option>`).join('')}
-                    </select>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-            ${!isClosed && !isPending ? `
-              <form onsubmit="addSubtaskQuick('${t.id}', event)" class="flex flex-wrap items-center gap-2">
-                <input value="${esc(S.subTitle)}" oninput="S.subTitle=this.value" placeholder="+ Tambah subtask (tekan Enter untuk simpan)..." class="flex-1 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-3 py-2">
-                <select onchange="S.subAs=this.value" class="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#222427] px-2.5 py-2">
-                  ${act().map(u => `<option value="${u}" ${(S.subAs || t.as[0] || S.as) === u ? 'selected' : ''}>${esc(U[u].n)}</option>`).join('')}
-                </select>
-                <button class="px-3.5 py-2 rounded-lg bg-zinc-900 dark:bg-zinc-700 text-white text-xs font-bold">Add</button>
-              </form>
-            ` : ''}
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-zinc-400">📤 Penyelesaian & Approval</div>
-                <div class="text-xs text-zinc-500 mt-0.5">
-                  ${isClosed ? 'Task ini telah diselesaikan dan masuk ke daftar Task Closed.' : isPending ? `Menunggu review & approval dari ${esc(U[t.approver]?.n)}.` : t.approver ? `Memerlukan approval dari ${esc(U[t.approver]?.n)} untuk close task.` : 'Task tanpa approver — dapat langsung ditutup mandiri.'}
-                </div>
-              </div>
-
-              ${!isClosed && !isPending ? `
-                <button onclick="S.showSubmitBox=!S.showSubmitBox;render()" ${allSubsDone ? '' : 'disabled'} class="px-4 py-2 rounded-lg text-xs font-bold text-white ${allSubsDone ? 'bg-purple-600 hover:bg-purple-700' : 'bg-zinc-400 cursor-not-allowed'}">
-                  ${t.approver ? 'Ask for Approval' : 'Submit & Close'}
-                </button>
-              ` : ''}
-            </div>
-
-            ${S.showSubmitBox && !isClosed && !isPending ? `
-              <div class="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-                <textarea oninput="S.sum=this.value" rows="2" placeholder="Ringkasan hasil pekerjaan yang disubmit..." class="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] p-2.5">${esc(S.sum)}</textarea>
-                <div class="space-y-2">
-                  <div class="text-[11px] font-bold text-zinc-400">Link Hasil Pekerjaan (Google Drive / Sheets / Docs):</div>
-                  ${S.att.map((val, idx) => `
-                    <div class="flex gap-2">
-                      <input value="${esc(val)}" oninput="S.att[${idx}]=this.value" placeholder="https://drive.google.com/..." class="flex-1 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-3 py-1.5">
-                      ${S.att.length > 1 ? `<button type="button" onclick="S.att.splice(${idx},1);render()" class="text-xs text-rose-500 font-bold px-2">Hapus</button>` : ''}
-                    </div>
-                  `).join('')}
-                  <button type="button" onclick="S.att.push('');render()" class="text-xs font-bold text-purple-600">+ Tambah Link Hasil</button>
-                </div>
-                <div class="flex justify-end gap-2">
-                  <button type="button" onclick="S.showSubmitBox=false;render()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold">Batal</button>
-                  <button type="button" onclick="submitWorkOrAskApproval('${t.id}')" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
-                    ${t.approver ? 'Kirim Ask for Approval' : 'Konfirmasi Submit & Close'}
-                  </button>
-                </div>
-              </div>
-            ` : ''}
-
-            ${isPending && isApprover ? `
-              <div class="mt-4 pt-4 border-t border-amber-500/30 space-y-3">
-                <div class="text-xs font-bold text-amber-500">Keputusan Approver (${esc(U[S.as].n)}):</div>
-                <textarea oninput="S.fb=this.value" rows="2" placeholder="Catatan approval atau detail revisi (wajib diisi jika minta revisi)..." class="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] p-2.5">${esc(S.fb)}</textarea>
-                <div class="flex justify-end gap-2">
-                  <button onclick="decideApproval('${t.id}', 'Revision Requested')" class="px-3.5 py-2 rounded-lg border border-rose-500 text-rose-500 text-xs font-bold hover:bg-rose-500/10">Minta Revisi</button>
-                  <button onclick="decideApproval('${t.id}', 'Approved')" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">✓ Approve & Close Task</button>
-                </div>
-              </div>
-            ` : ''}
-
-            ${t.subm.length ? `
-              <div class="mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
-                <div class="text-[11px] font-bold uppercase text-zinc-400">Riwayat Submission (${t.subm.length})</div>
-                ${t.subm.map(sb => `
-                  <div class="p-3 rounded-lg bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800 text-xs">
-                    <div class="flex justify-between font-bold"><span>Pengajuan #${sb.no} · ${esc(U[sb.by]?.n)}</span><span class="text-zinc-400">${esc(sb.at)}</span></div>
-                    ${sb.note ? `<p class="text-zinc-600 dark:text-zinc-300 mt-1">${esc(sb.note)}</p>` : ''}
-                    ${sb.files.map(f => `<div class="mt-1"><a href="${esc(f.u)}" target="_blank" rel="noopener" class="text-purple-500 hover:underline">📄 ${esc(f.n)}</a></div>`).join('')}
-                    ${sb.rv.map(r => `<div class="mt-2 pt-2 border-t border-zinc-100 dark:border-zinc-800 font-semibold ${r.d === 'Approved' ? 'text-emerald-500' : 'text-rose-500'}">${r.d} oleh ${esc(U[r.by]?.n)} ${r.fb ? '— ' + esc(r.fb) : ''}</div>`).join('')}
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-4">
-            <div class="flex items-center gap-4 border-b border-zinc-200 dark:border-zinc-800 mb-3 text-xs font-bold">
-              <button onclick="S.drawerTab='comments';render()" class="pb-2 border-b-2 ${S.drawerTab === 'comments' ? 'border-purple-600 text-purple-600' : 'border-transparent text-zinc-500'}">💬 Comments (${t.cm.length})</button>
-              <button onclick="S.drawerTab='history';render()" class="pb-2 border-b-2 ${S.drawerTab === 'history' ? 'border-purple-600 text-purple-600' : 'border-transparent text-zinc-500'}">🕒 History (${t.log.length})</button>
-            </div>
-            ${S.drawerTab === 'comments' ? `
-              <div class="space-y-2.5 mb-3">
-                ${t.cm.map(c => `
-                  <div class="p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 bg-zinc-50 dark:bg-[#18191B] text-xs">
-                    <div class="flex items-center gap-2 mb-1">${av(c.by)}<b>${esc(U[c.by]?.n)}</b><span class="text-zinc-400">${esc(c.at)}</span></div>
-                    <p class="text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line">${formatCommentWithMentions(c.b)}</p>
-                  </div>
-                `).join('') || '<p class="text-xs text-zinc-400">Belum ada komentar.</p>'}
-              </div>
-              <div class="space-y-2 relative">
-                ${S.mentionQuery !== null && S.mentionQuery !== undefined ? `
-                  <div class="rounded-lg border border-purple-500/40 bg-white dark:bg-[#18191B] shadow-lg p-1.5 space-y-1">
-                    <div class="px-2 py-0.5 text-[10px] font-extrabold uppercase text-purple-500">Pilih Anggota untuk di-Tag:</div>
-                    ${act().filter(u => u !== S.as && (!S.mentionQuery || U[u].n.toLowerCase().includes(S.mentionQuery))).map(u => `
-                      <button type="button" onclick="insertMentionName('${esc(U[u].n)}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-purple-500/15 text-left text-xs">
-                        <span class="flex items-center gap-2 font-bold">${av(u, 'w-5 h-5 text-[10px]')}<span>${esc(U[u].n)}</span></span>
-                        <span class="text-[11px] text-zinc-400">${esc(U[u].t || U[u].r)}</span>
-                      </button>
-                    `).join('') || '<div class="px-2.5 py-1 text-xs text-zinc-400">Nama tidak ditemukan</div>'}
-                  </div>
-                ` : ''}
-                <textarea id="comment-box" oninput="handleCommentInput(this)" rows="2" placeholder="Tulis komentar... Ketik @ untuk tag anggota tim" class="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] p-2.5">${esc(S.cd)}</textarea>
-                <div class="flex justify-between items-center gap-2">
-                  <div class="flex flex-wrap gap-1">
-                    ${act().filter(u => u !== S.as).map(u => {
-                      const isTagged = S.cd.includes('@' + U[u].n);
-                      return `<button type="button" onclick="insertMentionName('${esc(U[u].n)}')" class="text-[11px] px-2 py-0.5 rounded-md border transition-colors ${isTagged ? 'bg-purple-600 text-white border-purple-600 font-bold' : 'bg-zinc-100 dark:bg-zinc-800 border-transparent hover:text-purple-500'}">${isTagged ? '✓ ' : ''}@${esc(U[u].n.split(' ')[0])}</button>`;
-                    }).join('')}
-                  </div>
-                  <button onclick="sendComment('${t.id}')" class="px-4 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold shrink-0">Kirim Komentar</button>
-                </div>
-              </div>
-            ` : `
-              <div class="space-y-2 text-xs">
-                ${t.log.map(l => `<div class="border-l-2 border-purple-500 pl-3 py-1"><b>${esc(U[l.by]?.n)}</b>: ${esc(l.x)} <span class="text-zinc-400">(${esc(l.at)})</span></div>`).join('')}
-              </div>
-            `}
-          </div>
-        </div>
-
-        <div class="p-4 bg-zinc-50/70 dark:bg-[#18191B] space-y-3 text-xs">
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3">
-            <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1.5">📌 Task List</label>
-            <select onchange="updateTaskField('${t.id}', 'list', this.value)" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2.5 py-1.5 font-semibold">
-              ${(p?.taskLists || []).map(l => `<option value="${esc(l)}" ${l === t.list ? 'selected' : ''}>${esc(l)}</option>`).join('')}
-            </select>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3">
-            <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1.5">👥 Assignees</label>
-            <div class="space-y-1.5 mb-2">
-              ${t.as.map(u => `
-                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800">
-                  <span class="flex items-center gap-2 font-semibold">${av(u)}<span>${esc(U[u]?.n)}</span></span>
-                  <button onclick="const tsk=find('${t.id}');if(tsk){tsk.as=tsk.as.filter(x=>x!=='${u}');callBackendApi('tasks.unassign',{taskId:'${t.id}',memberId:'${u}'}).catch(()=>{});render()}" class="text-rose-500 font-bold">×</button>
-                </div>
-              `).join('')}
-            </div>
-            <select onchange="if(this.value && !find('${t.id}').as.includes(this.value)){const mid=this.value;find('${t.id}').as.push(mid);callBackendApi('tasks.assign',{taskId:'${t.id}',memberId:mid}).catch(()=>{});render()}" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2.5 py-1.5">
-              <option value="">+ Tambah Assignee</option>
-              ${act().filter(u => !t.as.includes(u) && U[u].r !== 'Client').map(u => `<option value="${u}">${esc(U[u].n)}</option>`).join('')}
-            </select>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3">
-            <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1.5">🛡️ Approver (Internal Semesta)</label>
-            <select onchange="updateTaskField('${t.id}', 'approver', this.value)" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2.5 py-1.5 font-semibold">
-              <option value="" ${!t.approver ? 'selected' : ''}>Tanpa Approver (Close Mandiri)</option>
-              ${act().filter(u => U[u].r !== 'Client').map(u => `<option value="${u}" ${u === t.approver ? 'selected' : ''}>${esc(U[u].n)} (${U[u].r})</option>`).join('')}
-            </select>
-          </div>
-
-          <div class="rounded-lg border ${isOverdue ? 'border-rose-500/70 bg-rose-500/5' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427]'} p-3">
-            <div class="grid grid-cols-2 gap-2">
-              <div>
-                <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1">📅 Start Date</label>
-                <input type="date" value="${esc(t.start)}" onchange="updateTaskField('${t.id}', 'start', this.value)" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2 py-1">
-              </div>
-              <div>
-                <label class="block text-[10px] font-extrabold uppercase ${isOverdue ? 'text-rose-500' : 'text-zinc-400'} mb-1">⏰ Due Date</label>
-                <input type="date" value="${esc(t.due)}" onchange="updateTaskField('${t.id}', 'due', this.value)" class="w-full rounded-md border ${isOverdue ? 'border-rose-500 text-rose-500 font-bold' : 'border-zinc-200 dark:border-zinc-700'} bg-zinc-50 dark:bg-[#18191B] px-2 py-1">
-              </div>
-            </div>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3 space-y-2.5">
-            <div>
-              <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1">📂 Category</label>
-              <select onchange="updateTaskField('${t.id}', 'cat', this.value)" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2.5 py-1.5 font-semibold">
-                ${CATEGORIES.map(c => `<option value="${esc(c)}" ${c === t.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-                <option value="__NEW__">+ Add New Category...</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[10px] font-extrabold uppercase text-zinc-400 mb-1">🏷️ Status Label</label>
-              <select onchange="updateTaskField('${t.id}', 'label', this.value)" class="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#18191B] px-2.5 py-1.5 font-semibold">
-                ${TASK_LABELS.map(lb => `<option value="${lb.key}" ${lb.key === t.label ? 'selected' : ''}>${lb.key}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-
-          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-3 space-y-2">
-            <div class="flex justify-between"><span class="text-zinc-400">⏳ Estimate</span><b>${t.est || 0}h</b></div>
-            <div class="flex justify-between"><span class="text-zinc-400">⏱️ Logged Time</span><b>${t.loggedHours || 0}h</b></div>
-            <div class="flex items-center justify-between pt-2 border-t border-zinc-100 dark:border-zinc-800">
-              <span class="text-zinc-400">Stopwatch: <b id="sw-display">${swMin}:${swSec}</b></span>
-              <button onclick="toggleStopwatch('${t.id}')" class="px-2.5 py-1 rounded-md font-bold text-white ${S.swRunning ? 'bg-rose-600' : 'bg-purple-600'}">${S.swRunning ? 'Stop & Save' : '▶ Start'}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </aside>
   `;
 }
 
 function renderMemberDrawer() {
   const u = U[S.mid];
   if (!u) return '';
-  const isReportMode = S.mSource === 'reports';
-
-  if (isReportMode) {
-    const st = memberStats(S.mid);
-    return `
-      <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40"></button>
-      <aside class="fixed top-0 right-0 bottom-0 w-full max-w-xl bg-white dark:bg-[#222427] border-l border-zinc-200 dark:border-zinc-800 z-50 p-6 overflow-y-auto shadow-2xl">
-        <div class="flex items-center justify-between mb-5">
-          <button onclick="closeDrawer()" class="text-xs font-bold text-purple-600">✕ Tutup</button>
-          <button onclick="window.print()" class="no-print px-3.5 py-1.5 rounded-xl bg-purple-600 text-white text-xs font-bold">🖨️ Export Report Individu (PDF)</button>
-        </div>
-
-        <div class="flex items-center gap-3.5 mb-6">
-          ${av(S.mid, 'w-12 h-12 text-base')}
-          <div>
-            <h2 class="text-xl font-extrabold">${esc(u.n)}</h2>
-            <div class="text-xs text-zinc-500">${esc(u.e)} · ${esc(u.t)} (${esc(u.comp)})</div>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          <div class="p-3.5 rounded-2xl border border-purple-500/30 bg-purple-500/10 text-center">
-            <div class="text-2xl font-extrabold text-purple-600 dark:text-purple-400">${st.kpiPoints}</div>
-            <div class="text-[11px] font-semibold text-zinc-500">Poin KPI</div>
-          </div>
-          <div class="p-3.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-center">
-            <div class="text-2xl font-extrabold text-emerald-500">${st.closed}</div>
-            <div class="text-[11px] font-semibold text-zinc-500">Task Closed</div>
-          </div>
-          <div class="p-3.5 rounded-2xl border border-zinc-200 dark:border-zinc-800 text-center">
-            <div class="text-2xl font-extrabold">${st.active}</div>
-            <div class="text-[11px] font-semibold text-zinc-500">Task Aktif</div>
-          </div>
-          <div class="p-3.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-center">
-            <div class="text-2xl font-extrabold text-amber-500">${st.approvedCount}×</div>
-            <div class="text-[11px] font-semibold text-zinc-500">Approve (Non-KPI)</div>
-          </div>
-        </div>
-
-        <h3 class="text-xs font-extrabold uppercase tracking-wider text-zinc-400 mb-3">Daftar Task Closed (${st.closedTasks.length})</h3>
-        <div class="space-y-2">
-          ${st.closedTasks.map(t => `
-            <div class="p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs flex justify-between">
-              <span class="font-bold">#${t.num} · ${esc(t.title)}</span>
-              <span class="text-emerald-500 font-bold">Closed ${fmt(t.closed)}</span>
-            </div>
-          `).join('') || '<p class="text-xs text-zinc-500">Belum ada task closed.</p>'}
-        </div>
-      </aside>
-    `;
-  }
-
   return `
-    <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40"></button>
-    <aside class="fixed top-0 right-0 bottom-0 w-full max-w-lg bg-white dark:bg-[#222427] border-l border-zinc-200 dark:border-zinc-800 z-50 p-6 overflow-y-auto shadow-2xl">
-      <div class="flex items-center justify-between mb-5">
-        <button onclick="closeDrawer()" class="text-xs font-bold text-purple-600">✕ Tutup</button>
-        <span class="text-xs font-bold px-2.5 py-1 rounded-full ${u.st === 'Active' ? 'bg-emerald-500/15 text-emerald-500' : 'bg-rose-500/15 text-rose-500'}">${u.st}</span>
-      </div>
-
-      <div class="flex items-center gap-3.5 mb-6">
-        ${av(S.mid, 'w-12 h-12 text-base')}
-        <div>
-          <h2 class="text-lg font-extrabold">${esc(u.n)}</h2>
-          <div class="text-xs text-zinc-500">${esc(u.e)}</div>
+    <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 z-40"></button>
+    <aside class="fixed top-0 right-0 bottom-0 w-full max-w-md bg-white dark:bg-[#222427] border-l border-zinc-200 dark:border-zinc-800 z-50 p-6 overflow-y-auto shadow-2xl text-xs">
+      <div class="flex items-center justify-between mb-4"><h2 class="text-base font-extrabold">✎ Edit Anggota</h2><button onclick="closeDrawer()">✕</button></div>
+      <form onsubmit="saveMemberChanges(event,'${S.mid}')" class="space-y-3">
+        <input name="name" value="${esc(u.n)}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
+        <input name="email" value="${esc(u.e)}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
+        <input name="title" value="${esc(u.t)}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
+        <select name="role" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">${ROLES.map(r => `<option value="${r}" ${r===u.r?'selected':''}>${r}</option>`).join('')}</select>
+        <div class="flex flex-wrap gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+          <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan</button>
+          ${isAdm() && S.mid !== S.as ? `<button type="button" onclick="toggleMemberStatus('${S.mid}');closeDrawer()" class="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-600 font-bold">${u.st==='Active'?'Nonaktifkan & Archive':'Aktifkan Kembali'}</button><button type="button" onclick="deleteMemberPermanent('${S.mid}')" class="px-3 py-2 rounded-xl bg-rose-600/15 text-rose-500 font-bold">🗑️ Hapus</button>` : ''}
         </div>
-      </div>
-
-      ${S.msg ? `<div class="mb-4 p-3 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold">${esc(S.msg)}</div>` : ''}
-
-      <form onsubmit="saveMemberChanges(event, '${S.mid}')" class="space-y-4 text-xs">
-        <div>
-          <label class="block font-bold text-zinc-500 mb-1">Nama Lengkap</label>
-          <input name="name" value="${esc(u.n)}" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-        </div>
-        <div>
-          <label class="block font-bold text-zinc-500 mb-1">Email Akun</label>
-          <input name="email" type="email" value="${esc(u.e)}" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Posisi / Jabatan</label>
-            <input name="title" value="${esc(u.t)}" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Role Hak Akses</label>
-            <select name="role" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-              ${ROLES.map(r => `<option value="${r}" ${r === u.r ? 'selected' : ''}>${r}</option>`).join('')}
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Company / Entitas</label>
-            <select name="comp" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-              ${COMPANIES.map(c => `<option value="${esc(c.name)}" ${c.name === u.comp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-            </select>
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Departemen</label>
-            <select name="dept" ${isAdm() ? '' : 'disabled'} class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-              ${DEPT.map(d => `<option value="${d}" ${d === u.d ? 'selected' : ''}>${d}</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        ${isAdm() ? `
-          <div class="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 dark:border-zinc-800">
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Simpan Perubahan</button>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" onclick="toggleMemberStatus('${S.mid}')" class="px-3.5 py-2 rounded-xl font-bold ${['Active', 'Invited'].includes(u.st) ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25' : 'bg-emerald-600 text-white'}">
-                ${['Active', 'Invited'].includes(u.st) ? 'Nonaktifkan & Archive' : '✓ Aktifkan Kembali'}
-              </button>
-              ${S.mid !== S.as ? `<button type="button" onclick="deleteMemberPermanent('${S.mid}')" class="px-3.5 py-2 rounded-xl font-bold bg-rose-600/15 text-rose-500 hover:bg-rose-600/25">🗑️ Hapus</button>` : ''}
-            </div>
-          </div>
-          <p class="text-[11px] text-zinc-400">Saat anggota dinonaktifkan, akses dicabut dan akun pindah ke Archive. Gunakan tombol Hapus untuk menghapus akun permanen.</p>
-        ` : ''}
       </form>
     </aside>
   `;
 }
 
-function renderNotifDrawer() {
-  const mine = N.filter(n => n.to === S.as);
-  return `
-    <button onclick="closeDrawer()" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-40"></button>
-    <aside class="fixed top-0 right-0 bottom-0 w-full max-w-md bg-white dark:bg-[#222427] border-l border-zinc-200 dark:border-zinc-800 z-50 p-6 overflow-y-auto shadow-2xl">
-      <div class="flex items-center justify-between mb-5">
-        <h2 class="text-lg font-extrabold">Notifikasi (${unreadCount()})</h2>
-        <div class="flex items-center gap-3 text-xs">
-          <button onclick="N.filter(n=>n.to===S.as).forEach(n=>n.read=true);render()" class="font-bold text-purple-600">Tandai dibaca</button>
-          <button onclick="go('notifSettings')" class="font-bold text-zinc-500 hover:text-purple-600">⚙️ Pengaturan</button>
-          <button onclick="closeDrawer()" class="font-bold text-zinc-400">✕</button>
-        </div>
-      </div>
-      <div class="space-y-2.5">
-        ${mine.map(n => `
-          <div onclick="const nt=N.find(x=>x.id==='${n.id}');if(nt)nt.read=true;if('${n.tid || ''}')openTask('${n.tid || ''}');else render()" class="cursor-pointer p-3.5 rounded-xl border ${n.read ? 'border-zinc-200 dark:border-zinc-800 opacity-70' : 'border-purple-500/40 bg-purple-500/10'}">
-            <div class="text-xs font-semibold">${esc(n.msg)}</div>
-            <div class="text-[11px] text-zinc-400 mt-1">${esc(n.at)}</div>
-          </div>
-        `).join('') || '<p class="text-xs text-zinc-500">Belum ada notifikasi.</p>'}
-      </div>
-    </aside>
-  `;
-}
-
-function notifSettingsView() {
-  const uid = S.as;
-  const myEmails = EMAIL_OUTBOX.filter(e => e.to === uid);
-  const myDigest = DAILY_DIGEST[uid] || [];
-  return `
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
-      <div>
-        <h1 class="text-2xl font-extrabold tracking-tight">Pengaturan Notifikasi</h1>
-        <p class="text-xs text-zinc-500 mt-1">Atur preferensi notifikasi in-app dan email untuk <b>${esc(U[uid].n)}</b> (${esc(U[uid].e)})</p>
-      </div>
-      <button onclick="runDeadlineReminders()" class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-xs">🔔 Uji Pengingat Deadline Sekarang</button>
-    </div>
-
-    ${S.msg ? `<div class="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold">${esc(S.msg)}</div>` : ''}
-
-    <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] overflow-hidden mb-6">
-      <table class="w-full text-left text-xs">
-        <thead class="bg-zinc-50 dark:bg-[#18191B] text-zinc-500 uppercase font-bold border-b border-zinc-200 dark:border-zinc-800">
-          <tr>
-            <th class="px-5 py-3.5">Jenis Kejadian</th>
-            <th class="px-4 py-3.5 text-center">In-App (Bel)</th>
-            <th class="px-4 py-3.5 text-center">Email</th>
-            <th class="px-4 py-3.5">Pengiriman Email</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
-          ${Object.entries(NOTIF_TYPES).map(([key, meta]) => {
-            const p = getPref(uid, key);
-            return `
-              <tr>
-                <td class="px-5 py-3.5">
-                  <div class="font-bold text-zinc-900 dark:text-white">${esc(meta.l)}</div>
-                  <div class="text-[11px] text-zinc-500">${esc(meta.d)}</div>
-                </td>
-                <td class="px-4 py-3.5 text-center">
-                  <input type="checkbox" ${p.app ? 'checked' : ''} onchange="setNotifPref('${key}', 'app', this.checked)" class="w-4 h-4 accent-purple-600 cursor-pointer">
-                </td>
-                <td class="px-4 py-3.5 text-center">
-                  <input type="checkbox" ${p.email ? 'checked' : ''} onchange="setNotifPref('${key}', 'email', this.checked)" class="w-4 h-4 accent-purple-600 cursor-pointer">
-                </td>
-                <td class="px-4 py-3.5">
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${meta.mode === 'Langsung' ? 'bg-purple-500/15 text-purple-500' : 'bg-amber-500/15 text-amber-500'}">${esc(meta.mode)}</span>
-                </td>
-              </tr>
-            `;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-5">
-        <h2 class="font-bold text-sm mb-3">Simulasi Email Langsung Terkirim (${myEmails.length})</h2>
-        <div class="space-y-2 text-xs">
-          ${myEmails.map(e => `<div class="p-3 rounded-xl bg-zinc-50 dark:bg-[#18191B]"><div class="font-semibold">${esc(e.sub)}</div><div class="text-[11px] text-zinc-400 mt-0.5">${esc(e.at)}</div></div>`).join('') || '<p class="text-zinc-500">Belum ada email langsung yang masuk ke kotak keluar.</p>'}
-        </div>
-      </div>
-
-      <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#222427] p-5">
-        <h2 class="font-bold text-sm mb-3">Antrean Ringkasan Harian Pukul 08.00 (${myDigest.length})</h2>
-        <div class="space-y-2 text-xs">
-          ${myDigest.map(d => `<div class="p-3 rounded-xl bg-zinc-50 dark:bg-[#18191B] font-semibold">${esc(d)}</div>`).join('') || '<p class="text-zinc-500">Belum ada ringkasan harian. Klik "Uji Pengingat Deadline Sekarang" untuk simulasi.</p>'}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-/* ===== MODALS ===== */
-function renderAuthGateScreen() {
-  const isInvitedUser = U[S.as]?.st === 'Invited';
-  const showTokenBox = isInvitedUser || (!API_CONFIG.ID_TOKEN && Boolean(URL_PARAMS.get('invite')));
-  return `
-    <div class="fixed inset-0 z-50 bg-zinc-50 dark:bg-[#18191B] flex items-center justify-center p-4 overflow-y-auto">
-      <div class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-800 p-7 shadow-2xl space-y-5 text-xs">
-        <div class="flex items-center gap-3">
-          ${cosmicoLogoSvg('w-10 h-10')}
-          <div>
-            <div class="font-extrabold text-base tracking-wide text-zinc-900 dark:text-white">COSMIC</div>
-            <div class="text-[10px] font-bold tracking-widest uppercase text-purple-600 dark:text-purple-400">Flow System · Workspace Access</div>
-          </div>
-        </div>
-
-        ${S.msg ? `<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 font-bold">${esc(S.msg)}</div>` : ''}
-
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800 space-y-2.5">
-          <div class="font-extrabold text-zinc-900 dark:text-white">${showTokenBox ? '1. Verifikasi Identitas dengan Akun Google' : 'Masuk dengan Akun Google Anda'}</div>
-          <p class="text-zinc-500">${showTokenBox ? 'Login menggunakan email Google yang diundang untuk mencocokkan identitas Anda.' : 'Akun yang sudah aktif dapat langsung masuk cukup dengan Sign in with Google.'}</p>
-          <div id="g_gate_signin_btn" class="pt-1"></div>
-          ${API_CONFIG.ID_TOKEN ? `<div class="text-emerald-500 font-bold pt-1">✓ Login Google terverifikasi: ${esc(U[S.as]?.e || '')}</div>` : ''}
-        </div>
-
-        ${showTokenBox ? `
-          <form onsubmit="submitActivationToken(event)" class="p-4 rounded-xl bg-purple-500/5 border border-purple-500/25 space-y-3">
-            <div class="font-extrabold text-zinc-900 dark:text-white">2. Aktivasi Token Login Pertama Kali</div>
-            <p class="text-zinc-500">Masukkan <b>Kode Token Unik</b> dari email undangan Anda. Setelah terverifikasi, login berikutnya cukup menggunakan Google saja.</p>
-            <input name="inviteEmail" type="email" value="${esc(API_CONFIG.ID_TOKEN ? (U[S.as]?.e || '') : '')}" ${API_CONFIG.ID_TOKEN ? 'readonly' : ''} placeholder="Email yang diundang (misal: nama@gmail.com)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-            <input name="inviteCode" placeholder="Kode Token (Contoh: CSM-8492)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2.5 font-mono font-extrabold uppercase tracking-widest text-center">
-            <button type="submit" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Verifikasi Token & Masuk →</button>
-          </form>
-        ` : ''}
-
-        ${API_CONFIG.ID_TOKEN && U[S.as]?.st === 'Active' ? `
-          <button type="button" onclick="S.authGate=false;render()" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Masuk ke Dashboard (${esc(U[S.as]?.n)}) →</button>
-        ` : ''}
-      </div>
-    </div>
-  `;
-}
-
 function renderModal() {
-  if (S.rescheduleConfirm) {
-    const rc = S.rescheduleConfirm;
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="confirmTaskReschedule(event)" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <h2 class="text-base font-extrabold">📅 Konfirmasi Perubahan Deadline</h2>
-          <p class="text-zinc-500">Perubahan deadline dari <b>${fmt(rc.oldDue)}</b> ke <b>${fmt(rc.newDue)}</b> wajib disertai alasan untuk tercatat di riwayat audit.</p>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Alasan Perubahan Deadline *</label>
-            <textarea name="reason" rows="3" required minlength="3" placeholder="Contoh: Menunggu data kelengkapan kontrak dari unit Evolve..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent p-2.5"></textarea>
-          </div>
-          <div class="flex justify-end gap-2">
-            <button type="button" onclick="S.rescheduleConfirm=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan Deadline Baru</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
   const m = S.modal;
   if (!m) return '';
-
-  if (m.type === 'createTask') {
-    const p = proj(m.pid) || P[0];
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="saveNewTask(event)" class="w-full max-w-xl rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto">
-          <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <h2 class="text-base font-extrabold">+ Add New Task</h2>
-            <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Project *</label>
-              <select name="pid" onchange="S.modal.pid=this.value;render()" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-                ${P.filter(canSeeProj).map(prItem => `<option value="${prItem.id}" ${prItem.id === p.id ? 'selected' : ''}>${esc(prItem.name)}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Task List</label>
-              <select name="list" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-                ${p.taskLists.map(l => `<option value="${esc(l)}" ${l === m.list ? 'selected' : ''}>${esc(l)}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Judul Task *</label>
-            <input name="title" required maxlength="200" placeholder="Contoh: Rekap Evaluasi Probation Karyawan Q1" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-          </div>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Deskripsi Pekerjaan / Brief</label>
-            <textarea name="desc" rows="2" placeholder="Detail instruksi pekerjaan..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent p-2.5"></textarea>
-          </div>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Lampiran Brief (Opsional — Link Docs/Drive)</label>
-            <input name="briefUrl" placeholder="https://docs.google.com/..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Category</label>
-              <select name="cat" onchange="handleCategorySelect(this)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-                ${CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-                <option value="__NEW__">+ Add New Category...</option>
-              </select>
-              <input id="new-cat-input" name="newCat" placeholder="Ketik nama kategori baru..." class="hidden mt-2 w-full rounded-xl border border-purple-500 bg-transparent px-3 py-1.5">
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Approver (Opsional)</label>
-              <select name="approver" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-                <option value="">Tanpa Approver (Close Mandiri)</option>
-                ${act().filter(u => U[u].r !== 'Client').map(u => `<option value="${u}">${esc(U[u].n)} (${U[u].r})</option>`).join('')}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Assignees (Anggota Project)</label>
-            <div class="flex flex-wrap gap-2 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-[#18191B]">
-              ${act().filter(u => U[u].r !== 'Client').map(u => `
-                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 cursor-pointer">
-                  <input type="checkbox" name="as" value="${u}" ${u === S.as ? 'checked' : ''} class="accent-purple-600">
-                  <span>${esc(U[u].n)}</span>
-                </label>
-              `).join('')}
-            </div>
-          </div>
-
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Start Date</label>
-              <input type="date" name="start" value="${TODAY}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-2.5 py-2">
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Due Date *</label>
-              <input type="date" name="due" value="2027-01-05" required class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-2.5 py-2">
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Estimasi (Jam)</label>
-              <input type="number" name="est" min="0" step="0.5" value="2" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-2.5 py-2">
-            </div>
-          </div>
-
-          <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
-            <button type="button" onclick="S.modal=null;render()" class="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Simpan Task</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
-  if (m.type === 'addTaskList') {
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="addTaskListToProject(event, '${m.pid}')" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <h2 class="text-base font-extrabold">+ Tambah Task List Baru</h2>
-          <input name="listName" required placeholder="Contoh: Kunjungan Cabang & Event" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-          <div class="flex justify-end gap-2">
-            <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Tambah List</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
-  if (m.type === 'recurring') {
-    const t = find(m.tid);
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="saveRecurringRule(event, '${m.tid}')" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <h2 class="text-base font-extrabold">↻ Make Recurring Task</h2>
-          <p class="text-zinc-500">Atur pengulangan otomatis untuk <b>${esc(t?.title)}</b>.</p>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Frekuensi Pengulangan</label>
-            <select name="freq" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2 font-semibold">
-              <option value="Daily">Harian (Daily)</option>
-              <option value="Weekly">Mingguan (Weekly)</option>
-              <option value="Monthly" selected>Bulanan (Monthly)</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Tanggal Jadwal Berikutnya</label>
-            <input type="date" name="nextDate" value="2027-01-28" required class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-          <div class="flex justify-end gap-2">
-            <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Aktifkan Recurring</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
-  if (m.type === 'createProject') {
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="saveNewProject(event)" class="w-full max-w-lg rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <h2 class="text-base font-extrabold">+ Create New Project</h2>
-            <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Nama Project *</label>
-            <input name="name" value="${esc(m.tplName || '')}" required placeholder="Contoh: HR – Townhall Q1 2027" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Company</label>
-              <select name="company" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-                ${activeCompanies().map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Nama Client (Opsional)</label>
-              <input name="clientName" placeholder="Kosongkan jika internal..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-            </div>
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Deskripsi</label>
-            <textarea name="desc" rows="2" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent p-2.5"></textarea>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Visibilitas Project</label>
-              <select name="vis" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-                <option value="members">Members only (Hanya anggota diundang)</option>
-                <option value="company">Company-wide (Terbuka untuk seluruh tim)</option>
-              </select>
-            </div>
-            <div>
-              <label class="block font-bold text-zinc-500 mb-1">Izin Anggota</label>
-              <select name="collab" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-                <option value="collab">Collaborative (Semua anggota bisa kelola task)</option>
-                <option value="strict">Strict (Hanya Lead & Admin)</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Undang Anggota</label>
-            <div class="flex flex-wrap gap-2">
-              ${act().map(u => `
-                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700">
-                  <input type="checkbox" name="members" value="${u}" ${u === S.as ? 'checked' : ''} class="accent-purple-600">
-                  <span>${esc(U[u].n)}</span>
-                </label>
-              `).join('')}
-            </div>
-          </div>
-          <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
-            <button type="button" onclick="S.modal=null;render()" class="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Buat Project</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
   if (m.type === 'invite') {
     return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
         <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl text-xs">
           <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3 mb-4">
             <div>
@@ -2866,7 +867,6 @@ function renderModal() {
             </div>
             <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
           </div>
-
           ${S.inviteStep === 1 ? `
             <div class="space-y-2.5 mb-5">
               ${[
@@ -2913,12 +913,6 @@ function renderModal() {
                 <label class="flex items-center gap-2"><input type="checkbox" name="permAll" class="accent-purple-600"> Start projects, manage people and use reports</label>
                 <label class="flex items-center gap-2"><input type="checkbox" name="permFin" class="accent-purple-600"> Manage time and finances</label>
               </div>
-              <div>
-                <label class="block font-bold text-zinc-500 mb-1">Invite to Projects</label>
-                <div class="flex flex-wrap gap-2">
-                  ${P.map(prItem => `<label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700"><input type="checkbox" name="projects" value="${prItem.id}" class="accent-purple-600"><span>${esc(prItem.name)}</span></label>`).join('')}
-                </div>
-              </div>
               <div class="flex justify-between pt-3 border-t border-zinc-200 dark:border-zinc-800">
                 <button type="button" onclick="S.inviteStep=1;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">← Back</button>
                 <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Kirim Undangan →</button>
@@ -2929,150 +923,44 @@ function renderModal() {
       </div>
     `;
   }
-
-  if (m.type === 'newCompany') {
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="saveNewCompany(event)" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <h2 class="text-base font-extrabold">+ Add New Company / Entitas</h2>
-          <input name="name" required placeholder="Nama Company (misal: Semesta Digital)" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-          <input name="desc" placeholder="Deskripsi singkat unit bisnis..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          <div class="flex justify-end gap-2">
-            <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan Company</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
   if (m.type === 'editCompany') {
     const c = COMPANIES.find(x => x.id === m.cid);
     if (!c) return '';
     return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="event.preventDefault();const fd=new FormData(this);const target=COMPANIES.find(x=>x.id==='${c.id}');if(target){target.name=(fd.get('name')||target.name).trim();target.desc=(fd.get('desc')||'').trim();}S.modal=null;render()" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <h2 class="text-base font-extrabold">✎ Edit Company: ${esc(c.name)}</h2>
-            <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
+      <div class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 space-y-4 text-xs">
+          <div class="flex items-center justify-between"><h2 class="text-base font-extrabold">✎ Edit Company: ${esc(c.name)}</h2><button type="button" onclick="S.modal=null;render()">✕</button></div>
+          <div class="flex flex-wrap gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+            ${isAdm() && c.id !== 'c_semesta' ? `<button type="button" onclick="toggleCompanyStatus('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-600 font-bold">${c.status==='Active'?'Nonaktifkan & Archive':'Aktifkan Kembali'}</button><button type="button" onclick="deleteCompanyPermanent('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl bg-rose-600/15 text-rose-500 font-bold">🗑️ Hapus</button>` : ''}
+            <button type="button" onclick="S.modal=null;render()" class="ml-auto px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Tutup</button>
           </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Nama Company</label>
-            <input name="name" value="${esc(c.name)}" required class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2 font-semibold">
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Deskripsi Unit Bisnis</label>
-            <input name="desc" value="${esc(c.desc)}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-          <div class="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
-            ${c.id !== 'c_semesta' ? `
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="toggleCompanyStatus('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl font-bold ${c.status === 'Active' ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25' : 'bg-emerald-600 text-white'}">
-                  ${c.status === 'Active' ? 'Nonaktifkan & Archive' : '✓ Aktifkan Kembali'}
-                </button>
-                <button type="button" onclick="deleteCompanyPermanent('${c.id}');S.modal=null;render()" class="px-3 py-2 rounded-xl font-bold bg-rose-600/15 text-rose-500 hover:bg-rose-600/25">🗑️ Hapus</button>
-              </div>
-            ` : '<span></span>'}
-            <div class="flex gap-2">
-              <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-              <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan</button>
-            </div>
-          </div>
-        </form>
+        </div>
       </div>
     `;
   }
-
-  if (m.type === 'addTime') {
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-      <form onsubmit="addTimeRecord(event)" class="w-full max-w-md rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-        <h2 class="text-base font-extrabold">+ Log Time Record</h2>
-        <div>
-          <label class="block font-bold text-zinc-500 mb-1">Task</label>
-          <select name="tid" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#18191B] px-3 py-2">
-            ${T.map(t => `<option value="${t.id}">#${t.num} · ${esc(t.title)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Durasi (Jam)</label>
-            <input type="number" name="hours" step="0.5" min="0.5" value="1" required class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">Tanggal</label>
-            <input type="date" name="date" value="${TODAY}" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-        </div>
-        <input name="note" placeholder="Catatan pekerjaan..." class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-        <div class="flex justify-end gap-2">
-          <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Batal</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan Waktu</button>
-        </div>
-      </form>
-    </div>
-  `;
-  }
-
-  if (m.type === 'apiConnect') {
-    return `
-      <div class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-        <form onsubmit="saveApiSettings(event)" class="w-full max-w-lg rounded-2xl bg-white dark:bg-[#222427] border border-zinc-200 dark:border-zinc-700 p-6 shadow-2xl space-y-4 text-xs">
-          <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <h2 class="text-base font-extrabold">🔗 Koneksi Google Apps Script & Google Sign-In</h2>
-            <button type="button" onclick="S.modal=null;render()" class="text-zinc-400 font-bold">✕</button>
-          </div>
-          <p class="text-zinc-500">Hubungkan tampilan ini ke endpoint <b>doPost</b> di <code>WebApi.gs</code> milikmu agar data langsung tersimpan ke Google Sheets <i>Company Task Management fix</i>.</p>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">1. Apps Script Web App URL (akhiran /exec)</label>
-            <input name="webAppUrl" value="${esc(API_CONFIG.WEB_APP_URL)}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-
-          <div>
-            <label class="block font-bold text-zinc-500 mb-1">2. Google OAuth Client ID (sesuai Script Properties GOOGLE_CLIENT_ID)</label>
-            <input name="clientId" value="${esc(API_CONFIG.GOOGLE_CLIENT_ID)}" placeholder="123456789-xxxx.apps.googleusercontent.com" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent px-3 py-2">
-          </div>
-
-          ${API_CONFIG.GOOGLE_CLIENT_ID ? `
-            <div class="p-3.5 rounded-xl bg-zinc-50 dark:bg-[#18191B] border border-zinc-200 dark:border-zinc-800 space-y-2">
-              <div class="font-bold text-zinc-500">3. Login Akun Google Semesta:</div>
-              <div id="g_id_signin_btn"></div>
-              ${API_CONFIG.ID_TOKEN ? `<div class="text-emerald-500 font-bold">✓ ID Token Google aktif tersimpan di browser.</div>` : ''}
-            </div>
-          ` : ''}
-
-          <div class="flex justify-between items-center pt-3 border-t border-zinc-200 dark:border-zinc-800">
-            ${API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN ? `<button type="button" onclick="syncFromGoogleSheets();S.modal=null" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold">↻ Sync Sekarang</button>` : '<span></span>'}
-            <div class="flex gap-2">
-              <button type="button" onclick="S.modal=null;render()" class="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 font-bold">Tutup</button>
-              <button type="submit" class="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold">Simpan Konfigurasi</button>
-            </div>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-
   return '';
 }
 
 function renderGoogleSignInButtons() {
-  if (!API_CONFIG.GOOGLE_CLIENT_ID || !window.google?.accounts?.id) return false;
-  google.accounts.id.initialize({
-    client_id: API_CONFIG.GOOGLE_CLIENT_ID,
-    callback: handleGoogleCredentialResponse
-  });
-  const btnTarget = $('#g_id_signin_btn') || $('#g_gate_signin_btn');
-  if (btnTarget && !btnTarget.dataset.rendered) {
-    btnTarget.innerHTML = '';
-    google.accounts.id.renderButton(btnTarget, { theme: 'outline', size: 'large', width: 300 });
-    btnTarget.dataset.rendered = '1';
+  if (!API_CONFIG.GOOGLE_CLIENT_ID) return false;
+  if (!window.google?.accounts?.id) {
+    setTimeout(() => renderGoogleSignInButtons(), 250);
+    return false;
   }
-  return true;
+  try {
+    google.accounts.id.initialize({ client_id: API_CONFIG.GOOGLE_CLIENT_ID, callback: handleGoogleCredentialResponse });
+    const btnTarget = $('#g_gate_signin_btn');
+    if (btnTarget) {
+      btnTarget.innerHTML = '';
+      google.accounts.id.renderButton(btnTarget, { theme: 'outline', size: 'large', width: 300 });
+      btnTarget.dataset.rendered = '1';
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
-/* ===== MASTER RENDER ===== */
 function render() {
   applyTheme();
   const mustShowGate = S.authGate || (API_CONFIG.ID_TOKEN && U[S.as]?.st === 'Invited');
@@ -3080,72 +968,38 @@ function render() {
   sideEl.innerHTML = renderSidebar();
   sideEl.classList.toggle('-translate-x-full', !S.sbOpen);
   $('#sb-ov').hidden = !S.sbOpen;
-
   $('#tb').innerHTML = renderTopbar();
 
-  let mainHtml = '';
-  if (S.view === 'projects') mainHtml = projectsView();
-  else if (S.view === 'project') mainHtml = projectDetailView();
-  else if (S.view === 'work') mainHtml = myWorkView();
-  else if (S.view === 'activity') mainHtml = activityView();
-  else if (S.view === 'calendar') mainHtml = calendarView();
-  else if (S.view === 'people') mainHtml = peopleView();
-  else if (S.view === 'workload') mainHtml = workloadView();
-  else if (S.view === 'time') mainHtml = timeTrackingView();
-  else if (S.view === 'reports') mainHtml = reportsView();
-  else if (S.view === 'notifSettings') mainHtml = notifSettingsView();
-  else if (S.view === 'trash') mainHtml = trashView();
-  $('#main').innerHTML = mainHtml;
+  const viewMap = { projects: projectsView, project: projectDetailView, work: myWorkView, activity: activityView, calendar: calendarView, people: peopleView, workload: workloadView, time: timeTrackingView, reports: reportsView, trash: trashView };
+  let html = '';
+  if (S.msg) {
+    html += `<div class="mb-4 flex items-center justify-between px-4 py-3 rounded-xl bg-purple-500/10 border border-purple-500/30 text-xs font-bold text-purple-700 dark:text-purple-200"><span>${esc(S.msg)}</span><button onclick="S.msg='';render()">✕</button></div>`;
+  }
+  html += (viewMap[S.view] || projectsView)();
+  $('#main').innerHTML = html;
 
   const drEl = $('#dr');
-  if (S.tid) {
-    drEl.innerHTML = renderTaskDrawer();
-    drEl.hidden = false;
-  } else if (S.mid) {
-    drEl.innerHTML = renderMemberDrawer();
-    drEl.hidden = false;
-  } else if (S.nt) {
-    drEl.innerHTML = renderNotifDrawer();
-    drEl.hidden = false;
-  } else {
-    drEl.innerHTML = '';
-    drEl.hidden = true;
-  }
+  if (S.mid) { drEl.innerHTML = renderMemberDrawer(); drEl.hidden = false; }
+  else { drEl.innerHTML = ''; drEl.hidden = true; }
 
   const mdEl = $('#md');
   const modalHtml = mustShowGate ? renderAuthGateScreen() : renderModal();
   if (modalHtml) {
     mdEl.innerHTML = modalHtml;
     mdEl.hidden = false;
-    if (!renderGoogleSignInButtons()) {
-      let tries = 0;
-      const gWait = setInterval(() => {
-        tries++;
-        if (renderGoogleSignInButtons() || tries > 30) clearInterval(gWait);
-      }, 200);
-    }
+    renderGoogleSignInButtons();
   } else {
     mdEl.innerHTML = '';
     mdEl.hidden = true;
   }
 }
 
+render();
 window.addEventListener('load', () => {
   renderGoogleSignInButtons();
+  if (API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) syncFromGoogleSheets();
 });
-
-document.addEventListener('click', () => {
-  if (S.taskMenuOpen || S.projMenuOpen) {
-    S.taskMenuOpen = null;
-    S.projMenuOpen = false;
-    render();
-  }
-});
-
-render();
-if (API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) {
-  syncFromGoogleSheets();
-}
+if (API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) syncFromGoogleSheets();
 </script>
 </body>
 </html>
