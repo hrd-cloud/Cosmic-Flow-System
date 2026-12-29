@@ -59,9 +59,10 @@
 
 <script>
 /* ===== KONFIGURASI KONEKSI GOOGLE APPS SCRIPT & GOOGLE SIGN-IN ===== */
+const DEFAULT_WEB_APP_URL = ''; // <-- Tempelkan Web App URL (/exec) Apps Script Anda di sini agar otomatis terhubung di semua browser
 const DEFAULT_GOOGLE_CLIENT_ID = '671178600697-eghui29afhhli1m432guhsg3hm7qvdka.apps.googleusercontent.com';
 const API_CONFIG = {
-  WEB_APP_URL: localStorage.getItem('semesta_api_url') || '',
+  WEB_APP_URL: localStorage.getItem('semesta_api_url') || DEFAULT_WEB_APP_URL,
   GOOGLE_CLIENT_ID: localStorage.getItem('semesta_client_id') || DEFAULT_GOOGLE_CLIENT_ID,
   ID_TOKEN: localStorage.getItem('semesta_id_token') || ''
 };
@@ -69,11 +70,15 @@ const API_CONFIG = {
 function signOutSession() {
   API_CONFIG.ID_TOKEN = '';
   localStorage.removeItem('semesta_id_token');
+  if (window.google?.accounts?.id) {
+    try { google.accounts.id.disableAutoSelect(); } catch (_) {}
+  }
   S.apiConnected = false;
   S.tid = null;
   S.mid = null;
   S.modal = null;
   S.authGate = true;
+  S.msg = '';
   render();
 }
 
@@ -147,21 +152,30 @@ async function callBackendApi(action, payload = {}) {
 }
 
 async function syncFromGoogleSheets() {
-  if (!API_CONFIG.WEB_APP_URL || !API_CONFIG.ID_TOKEN) return;
+  if (!API_CONFIG.WEB_APP_URL || !API_CONFIG.ID_TOKEN) {
+    if (!API_CONFIG.WEB_APP_URL && API_CONFIG.ID_TOKEN) {
+      S.msg = 'Web App URL (/exec) belum terhubung. Silakan isi di Owner Settings (API) atau di DEFAULT_WEB_APP_URL.';
+      S.authGate = false;
+      render();
+    }
+    return;
+  }
   try {
     S.syncing = true;
     render();
     let tokenPicture = '';
+    let tokenEmail = '';
     try {
       const payloadPart = API_CONFIG.ID_TOKEN.split('.')[1];
       if (payloadPart) {
         const claims = JSON.parse(atob(payloadPart.replace(/-/g, '+').replace(/_/g, '/')));
         tokenPicture = claims.picture || '';
+        tokenEmail = String(claims.email || '').trim().toLowerCase();
       }
     } catch (_) {}
 
     const [meData, peopleData, projData, taskData, mentionData, compData, timeData] = await Promise.all([
-      callBackendApi('auth.me', { avatarUrl: tokenPicture }).catch(() => null),
+      callBackendApi('auth.me', { avatarUrl: tokenPicture }),
       callBackendApi('people.list', {}),
       callBackendApi('projects.list', {}),
       callBackendApi('tasks.list', {}),
@@ -203,8 +217,14 @@ async function syncFromGoogleSheets() {
       if (meData && meData.member_id && U[String(meData.member_id)]) {
         S.as = String(meData.member_id);
         if (tokenPicture) U[S.as].pic = tokenPicture;
-      } else if (!U[S.as] && act().length) {
-        S.as = act()[0];
+      } else {
+        const matchedByEmail = Object.keys(U).find(uid => tokenEmail && String(U[uid].e || '').trim().toLowerCase() === tokenEmail);
+        if (matchedByEmail) {
+          S.as = matchedByEmail;
+          if (tokenPicture) U[S.as].pic = tokenPicture;
+        } else {
+          throw new Error('Email (' + (tokenEmail || 'akun ini') + ') belum terdaftar di workspace Cosmic. Hubungi HRD untuk mendapatkan undangan.');
+        }
       }
     }
 
@@ -315,12 +335,16 @@ async function syncFromGoogleSheets() {
     }
 
     S.apiConnected = true;
+    S.authGate = U[S.as]?.st === 'Invited';
     const banner = $('#conn-banner-text');
     if (banner) banner.textContent = 'Terhubung Live ke Google Sheets (' + (U[S.as]?.n || 'Aktif') + ')';
     S.msg = '';
   } catch (err) {
     S.apiConnected = false;
-    S.msg = 'Sync Error: ' + err.message;
+    API_CONFIG.ID_TOKEN = '';
+    localStorage.removeItem('semesta_id_token');
+    S.authGate = true;
+    S.msg = err.message || 'Gagal memverifikasi akun Google Anda.';
   } finally {
     S.syncing = false;
     render();
@@ -332,6 +356,7 @@ function handleGoogleCredentialResponse(response) {
     API_CONFIG.ID_TOKEN = response.credential;
     localStorage.setItem('semesta_id_token', response.credential);
     S.modal = null;
+    S.msg = '';
     syncFromGoogleSheets();
   }
 }
@@ -462,7 +487,7 @@ let S = {
   as: 'usr_52b5a950',
   apiConnected: false,
   syncing: false,
-  authGate: Boolean(URL_PARAMS.get('invite') || URL_PARAMS.get('login')),
+  authGate: !API_CONFIG.ID_TOKEN,
   theme: 'auto',
   sbOpen: false,
   view: 'projects',
